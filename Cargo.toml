@@ -40,7 +40,8 @@ alice-zip = { git = "https://github.com/ext-sakamoro/ALICE-Zip", branch = "main"
 regex = "1.10"
 
 # --- Date/Time ---
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+# dates and times of the columnar encoder and the query engine: the calendar of alice-ephemeris
+alice-ephemeris = { git = "https://github.com/ext-sakamoro/ALICE-Ephemeris", branch = "main", version = "0.1", default-features = false }
 
 # --- Utilities ---
 thiserror = "1.0"

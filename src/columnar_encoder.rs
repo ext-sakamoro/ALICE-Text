@@ -5,8 +5,8 @@
 //! - Type-specific encodings (IP as u32, `LogLevel` as u8, etc.)
 //! - Delta encoding for timestamps (massive compression gains)
 
+use crate::time_text;
 use crate::tuned_pattern_learner::{PatternType, TunedPatternLearner};
-use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -58,18 +58,20 @@ impl LogLevel {
 /// Supported timestamp formats for parsing
 /// Ordered by specificity (most specific first)
 const TIMESTAMP_FORMATS_NAIVE: &[&str] = &[
-    "%Y-%m-%d %H:%M:%S%.f", // 2024-01-15 10:30:45.123
-    "%Y-%m-%d %H:%M:%S",    // 2024-01-15 10:30:45
-    "%Y-%m-%dT%H:%M:%S%.f", // 2024-01-15T10:30:45.123
-    "%Y-%m-%dT%H:%M:%S",    // 2024-01-15T10:30:45
+    "Y-m-d H:M:Sf", // 2024-01-15 10:30:45.123 (the fraction is optional)
+    "Y-m-d H:M:S",  // 2024-01-15 10:30:45
+    "Y-m-dTH:M:Sf", // 2024-01-15T10:30:45.123
+    "Y-m-dTH:M:S",  // 2024-01-15T10:30:45
 ];
 
-/// Timestamp formats with timezone (Z or +09:00)
+/// Timestamp patterns with a time zone (the `time_text` pattern language): the
+/// last two end in a literal `Z` and carry no offset, so they never read a
+/// timestamp (kept so the stored form indices keep their meaning)
 const TIMESTAMP_FORMATS_TZ: &[&str] = &[
-    "%Y-%m-%dT%H:%M:%S%.f%:z", // 2024-01-15T10:30:45.123+09:00
-    "%Y-%m-%dT%H:%M:%S%:z",    // 2024-01-15T10:30:45+09:00
-    "%Y-%m-%dT%H:%M:%S%.fZ",   // 2024-01-15T10:30:45.123Z
-    "%Y-%m-%dT%H:%M:%SZ",      // 2024-01-15T10:30:45Z
+    "Y-m-dTH:M:Sfz", // 2024-01-15T10:30:45.123+09:00
+    "Y-m-dTH:M:Sz",  // 2024-01-15T10:30:45+09:00
+    "Y-m-dTH:M:SfZ", // 2024-01-15T10:30:45.123Z
+    "Y-m-dTH:M:SZ",  // 2024-01-15T10:30:45Z
 ];
 
 /// Timestamp with delta encoding support
@@ -114,22 +116,28 @@ impl TimestampColumn {
     /// Uses cached format if available for O(1) parsing after first success
     /// Also captures timezone offset for the base timestamp
     pub(crate) fn parse_timestamp(&mut self, s: &str) -> Option<(i64, Option<i32>)> {
-        use chrono::DateTime;
+        // a pattern reads a timestamp only when it yields the fields it promises:
+        // the naive patterns no offset, the zoned ones an offset
+        let naive = |fmt: &str| {
+            let f = time_text::read(s, fmt)?;
+            time_text::unix_millis(&f).map(|ms| (ms, None))
+        };
+        let zoned = |fmt: &str| {
+            let f = time_text::read(s, fmt)?;
+            let off = f.offset?;
+            time_text::unix_millis(&f).map(|ms| (ms, Some(off)))
+        };
 
         // Try cached format first (fast path)
         match self.cached_format_idx {
             Some(CachedFormatType::Naive(idx)) => {
-                if let Some(fmt) = TIMESTAMP_FORMATS_NAIVE.get(idx) {
-                    if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
-                        return Some((dt.and_utc().timestamp_millis(), None));
-                    }
+                if let Some(got) = TIMESTAMP_FORMATS_NAIVE.get(idx).and_then(|f| naive(f)) {
+                    return Some(got);
                 }
             }
             Some(CachedFormatType::Tz(idx)) => {
-                if let Some(fmt) = TIMESTAMP_FORMATS_TZ.get(idx) {
-                    if let Ok(dt) = DateTime::parse_from_str(s, fmt) {
-                        return Some((dt.timestamp_millis(), Some(dt.offset().local_minus_utc())));
-                    }
+                if let Some(got) = TIMESTAMP_FORMATS_TZ.get(idx).and_then(|f| zoned(f)) {
+                    return Some(got);
                 }
             }
             _ => {}
@@ -137,17 +145,17 @@ impl TimestampColumn {
 
         // Try timezone-aware formats first (more specific)
         for (idx, fmt) in TIMESTAMP_FORMATS_TZ.iter().enumerate() {
-            if let Ok(dt) = DateTime::parse_from_str(s, fmt) {
+            if let Some(got) = zoned(fmt) {
                 self.cached_format_idx = Some(CachedFormatType::Tz(idx));
-                return Some((dt.timestamp_millis(), Some(dt.offset().local_minus_utc())));
+                return Some(got);
             }
         }
 
         // Try naive formats
         for (idx, fmt) in TIMESTAMP_FORMATS_NAIVE.iter().enumerate() {
-            if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
+            if let Some(got) = naive(fmt) {
                 self.cached_format_idx = Some(CachedFormatType::Naive(idx));
-                return Some((dt.and_utc().timestamp_millis(), None));
+                return Some(got);
             }
         }
 
@@ -212,39 +220,31 @@ impl TimestampColumn {
 
     /// Text of the timestamp at `total_ms`, in the form of the base timestamp
     fn render(&self, total_ms: i64) -> Option<String> {
-        use chrono::FixedOffset;
-
         let base_str = self.base.as_ref()?;
-
-        // Reconstruct DateTime from milliseconds
-        let dt_utc = chrono::DateTime::from_timestamp_millis(total_ms)?;
-
-        // Check if we have a timezone offset to apply
         if let Some(offset_secs) = self.base_offset_secs {
-            // Apply timezone offset
-            let offset = FixedOffset::east_opt(offset_secs)?;
-            let dt_local = dt_utc.with_timezone(&offset);
-
-            // Format with timezone
+            if offset_secs.unsigned_abs() >= 86_400 {
+                return None;
+            }
             if base_str.ends_with('Z') {
                 // Original was Zulu time
-                Some(dt_utc.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+                let (date, time) = time_text::wall_clock(total_ms, 0)?;
+                Some(format!("{date}T{time}Z"))
             } else if base_str.contains('+') || base_str.contains('-') && base_str.len() > 19 {
                 // Original had explicit timezone offset (+09:00 or -05:00)
-                Some(dt_local.format("%Y-%m-%dT%H:%M:%S%:z").to_string())
+                let (date, time) = time_text::wall_clock(total_ms, offset_secs)?;
+                Some(format!(
+                    "{date}T{time}{}",
+                    time_text::offset_text(offset_secs)
+                ))
             } else {
-                Some(dt_local.format("%Y-%m-%dT%H:%M:%S").to_string())
+                let (date, time) = time_text::wall_clock(total_ms, offset_secs)?;
+                Some(format!("{date}T{time}"))
             }
         } else {
-            // Naive timestamp (no timezone info)
-            let naive = dt_utc.naive_utc();
-
-            // Detect format from base string
-            if base_str.contains('T') {
-                Some(naive.format("%Y-%m-%dT%H:%M:%S").to_string())
-            } else {
-                Some(naive.format("%Y-%m-%d %H:%M:%S").to_string())
-            }
+            // Naive timestamp (no timezone info), separator from the base string
+            let (date, time) = time_text::wall_clock(total_ms, 0)?;
+            let sep = if base_str.contains('T') { 'T' } else { ' ' };
+            Some(format!("{date}{sep}{time}"))
         }
     }
 
@@ -733,23 +733,18 @@ fn format_ipv6(ip: u128) -> String {
 
 /// Date formats for parsing
 const DATE_FORMATS: &[&str] = &[
-    "%Y-%m-%d", // 2024-01-15
-    "%Y/%m/%d", // 2024/01/15
-    "%d-%m-%Y", // 15-01-2024
-    "%d/%m/%Y", // 15/01/2024
+    "Y-m-d", // 2024-01-15
+    "Y/m/d", // 2024/01/15
+    "d-m-Y", // 15-01-2024
+    "d/m/Y", // 15/01/2024
 ];
 
 /// Parse date string to epoch days (days since 1970-01-01)
 pub(crate) fn parse_date_to_days(s: &str) -> Option<u32> {
-    use chrono::NaiveDate;
-
     for fmt in DATE_FORMATS {
-        if let Ok(date) = NaiveDate::parse_from_str(s, fmt) {
-            // Days since Unix epoch (1970-01-01)
-            let epoch = NaiveDate::from_ymd_opt(1970, 1, 1)?;
-            let days = date.signed_duration_since(epoch).num_days();
-            if days >= 0 {
-                return Some(days as u32);
+        if let Some(f) = time_text::read(s, fmt) {
+            if let Some(days) = time_text::epoch_days(f.year, f.month, f.day) {
+                return u32::try_from(days).ok();
             }
         }
     }
@@ -758,30 +753,25 @@ pub(crate) fn parse_date_to_days(s: &str) -> Option<u32> {
 
 /// Format epoch days back to date string (YYYY-MM-DD format)
 pub(crate) fn format_date_from_days(days: u32) -> String {
-    use chrono::NaiveDate;
-
-    let epoch = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
-    let date = epoch + chrono::Duration::days(days as i64);
-    date.format("%Y-%m-%d").to_string()
+    time_text::date_text(i64::from(days)).expect("a u32 of days is a date of the calendar")
 }
 
 /// Time formats for parsing
 const TIME_FORMATS: &[&str] = &[
-    "%H:%M:%S%.f", // 10:30:45.123
-    "%H:%M:%S",    // 10:30:45
-    "%H:%M",       // 10:30
+    "H:M:Sf", // 10:30:45.123 (the fraction is optional)
+    "H:M:S",  // 10:30:45
+    "H:M",    // 10:30
 ];
 
 /// Parse time string to milliseconds from midnight
 pub(crate) fn parse_time_to_ms(s: &str) -> Option<u32> {
-    use chrono::NaiveTime;
-
     for fmt in TIME_FORMATS {
-        if let Ok(time) = NaiveTime::parse_from_str(s, fmt) {
-            let midnight = NaiveTime::from_hms_opt(0, 0, 0)?;
-            let ms = time.signed_duration_since(midnight).num_milliseconds();
+        if let Some(ms) = time_text::read(s, fmt)
+            .as_ref()
+            .and_then(time_text::day_millis)
+        {
             if (0..=86_400_000).contains(&ms) {
-                return Some(ms as u32);
+                return u32::try_from(ms).ok();
             }
         }
     }

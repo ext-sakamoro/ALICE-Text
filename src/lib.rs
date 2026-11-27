@@ -77,6 +77,7 @@ pub mod pattern_learner;
 
 // Tuned (optimized) modules
 pub mod columnar_encoder;
+mod time_text;
 pub mod tuned_compressor;
 pub mod tuned_pattern_learner;
 

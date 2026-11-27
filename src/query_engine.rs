@@ -25,7 +25,6 @@ use crate::format_v3::{
     ColumnType, CompressionLevel, FormatV3Metadata, FormatV3Writer, PartialPayload,
 };
 use crate::{ALICETextError, Result};
-use chrono::NaiveDateTime;
 use memmap2::Mmap;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -827,21 +826,19 @@ pub fn decompress_v3_with_limit(data: &[u8], limit: u64) -> Result<String> {
 /// Unix milliseconds of a query timestamp: "YYYY-MM-DD HH:MM:SS", the same with
 /// `T`, either with fractional seconds, or a date alone (midnight), all read as UTC
 pub(crate) fn parse_query_timestamp_ms(s: &str) -> Option<i64> {
-    let formats = [
-        "%Y-%m-%d %H:%M:%S",    // 2024-01-15 10:30:45
-        "%Y-%m-%dT%H:%M:%S",    // 2024-01-15T10:30:45
-        "%Y-%m-%d %H:%M:%S%.f", // 2024-01-15 10:30:45.123
-        "%Y-%m-%dT%H:%M:%S%.f", // 2024-01-15T10:30:45.123
-        "%Y-%m-%d",             // 2024-01-15 (assumes 00:00:00)
-    ];
-    for fmt in &formats {
-        if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
-            return Some(dt.and_utc().timestamp_millis());
+    // `time_text` patterns; the fraction is optional, so the forms without it
+    // are read by the same patterns
+    for fmt in ["Y-m-d H:M:Sf", "Y-m-dTH:M:Sf"] {
+        if let Some(ms) = crate::time_text::read(s, fmt)
+            .as_ref()
+            .and_then(crate::time_text::unix_millis)
+        {
+            return Some(ms);
         }
     }
-    // date-only with the time at 00:00:00
-    let date = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-    Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis())
+    // a date alone is midnight UTC
+    let f = crate::time_text::read(s, "Y-m-d")?;
+    crate::time_text::epoch_days(f.year, f.month, f.day)?.checked_mul(86_400_000)
 }
 
 #[cfg(test)]
