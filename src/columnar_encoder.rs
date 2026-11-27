@@ -113,7 +113,7 @@ impl TimestampColumn {
     /// Try to parse a timestamp string into milliseconds
     /// Uses cached format if available for O(1) parsing after first success
     /// Also captures timezone offset for the base timestamp
-    fn parse_timestamp(&mut self, s: &str) -> Option<(i64, Option<i32>)> {
+    pub(crate) fn parse_timestamp(&mut self, s: &str) -> Option<(i64, Option<i32>)> {
         use chrono::DateTime;
 
         // Try cached format first (fast path)
@@ -740,7 +740,7 @@ const DATE_FORMATS: &[&str] = &[
 ];
 
 /// Parse date string to epoch days (days since 1970-01-01)
-fn parse_date_to_days(s: &str) -> Option<u32> {
+pub(crate) fn parse_date_to_days(s: &str) -> Option<u32> {
     use chrono::NaiveDate;
 
     for fmt in DATE_FORMATS {
@@ -757,7 +757,7 @@ fn parse_date_to_days(s: &str) -> Option<u32> {
 }
 
 /// Format epoch days back to date string (YYYY-MM-DD format)
-fn format_date_from_days(days: u32) -> String {
+pub(crate) fn format_date_from_days(days: u32) -> String {
     use chrono::NaiveDate;
 
     let epoch = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
@@ -773,7 +773,7 @@ const TIME_FORMATS: &[&str] = &[
 ];
 
 /// Parse time string to milliseconds from midnight
-fn parse_time_to_ms(s: &str) -> Option<u32> {
+pub(crate) fn parse_time_to_ms(s: &str) -> Option<u32> {
     use chrono::NaiveTime;
 
     for fmt in TIME_FORMATS {
@@ -789,7 +789,7 @@ fn parse_time_to_ms(s: &str) -> Option<u32> {
 }
 
 /// Format milliseconds from midnight back to time string (HH:MM:SS format)
-fn format_time_from_ms(ms: u32) -> String {
+pub(crate) fn format_time_from_ms(ms: u32) -> String {
     let total_secs = ms / 1000;
     let hours = total_secs / 3600;
     let minutes = (total_secs % 3600) / 60;

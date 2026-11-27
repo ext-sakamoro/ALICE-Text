@@ -101,6 +101,8 @@ mod wire;
 
 #[cfg(test)]
 mod bincode1_fixtures;
+#[cfg(test)]
+mod time_text_golden;
 
 pub use arithmetic_coder::{ArithmeticDecoder, ArithmeticEncoder};
 pub use entropy_estimator::{EntropyEstimate, EntropyEstimator};

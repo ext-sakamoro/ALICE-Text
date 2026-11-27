@@ -604,30 +604,11 @@ impl<S: QuerySource> QueryEngine<S> {
     /// Supports multiple formats: "YYYY-MM-DD HH:MM:SS", "YYYY-MM-DDTHH:MM:SS", etc.
     #[allow(clippy::unused_self)]
     fn parse_query_timestamp(&self, s: &str) -> Result<i64> {
-        // Try common formats
-        let formats = [
-            "%Y-%m-%d %H:%M:%S",    // 2024-01-15 10:30:45
-            "%Y-%m-%dT%H:%M:%S",    // 2024-01-15T10:30:45
-            "%Y-%m-%d %H:%M:%S%.f", // 2024-01-15 10:30:45.123
-            "%Y-%m-%dT%H:%M:%S%.f", // 2024-01-15T10:30:45.123
-            "%Y-%m-%d",             // 2024-01-15 (assumes 00:00:00)
-        ];
-
-        for fmt in &formats {
-            if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
-                return Ok(dt.and_utc().timestamp_millis());
-            }
-        }
-
-        // Try date-only format with time defaulting to 00:00:00
-        if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-            let dt = date.and_hms_opt(0, 0, 0).unwrap();
-            return Ok(dt.and_utc().timestamp_millis());
-        }
-
-        Err(ALICETextError::DecompressionError(format!(
-            "Invalid timestamp format: {s}. Expected YYYY-MM-DD HH:MM:SS"
-        )))
+        parse_query_timestamp_ms(s).ok_or_else(|| {
+            ALICETextError::DecompressionError(format!(
+                "Invalid timestamp format: {s}. Expected YYYY-MM-DD HH:MM:SS"
+            ))
+        })
     }
 
     // === Private: Value Extraction ===
@@ -841,6 +822,26 @@ pub fn decompress_v3(data: &[u8]) -> Result<String> {
 /// Returns an error if decompression fails or the columns ask for more than `limit`.
 pub fn decompress_v3_with_limit(data: &[u8], limit: u64) -> Result<String> {
     FormatV3Writer::decompress_with_limit(data, limit)
+}
+
+/// Unix milliseconds of a query timestamp: "YYYY-MM-DD HH:MM:SS", the same with
+/// `T`, either with fractional seconds, or a date alone (midnight), all read as UTC
+pub(crate) fn parse_query_timestamp_ms(s: &str) -> Option<i64> {
+    let formats = [
+        "%Y-%m-%d %H:%M:%S",    // 2024-01-15 10:30:45
+        "%Y-%m-%dT%H:%M:%S",    // 2024-01-15T10:30:45
+        "%Y-%m-%d %H:%M:%S%.f", // 2024-01-15 10:30:45.123
+        "%Y-%m-%dT%H:%M:%S%.f", // 2024-01-15T10:30:45.123
+        "%Y-%m-%d",             // 2024-01-15 (assumes 00:00:00)
+    ];
+    for fmt in &formats {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
+            return Some(dt.and_utc().timestamp_millis());
+        }
+    }
+    // date-only with the time at 00:00:00
+    let date = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
+    Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis())
 }
 
 #[cfg(test)]
