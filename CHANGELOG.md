@@ -23,6 +23,7 @@ All notable changes to ALICE-Text will be documented in this file.
 - `README_JP.md` (renamed from `README_ja.md`)
 
 ### Changed
+- `format_date_from_days` は `Option<String>` を返す (暦の届かない日数で `expect` しない、payload から読み戻す値なので仮定しない) 日付の列の読み出しはその日数で `None`
 - 依存: chrono を外し、日時の読み書き (`TimestampColumn` の timestamp、日付の列の epoch 日、時刻の列の日の ms、query の timestamp) を crate 内の `time_text` (受ける形の pattern を読む) と alice-ephemeris の暦 (日付の検査と epoch 日の変換) にした (chrono は保守が終わり安全な版が無い、RUSTSEC-2026-0543) 保存する payload は変わらない: chrono の実装から取った 6610 行の golden (`tests/fixtures/time_text/golden.tsv`、受ける形とその端) と 1 行ずつ同じ
 - Breaking (3.0.0): `DeltaTable::entries` は `BTreeMap<u32, DialogueEntry>`、`LocalizationTable::locale_deltas` は `BTreeMap<LocaleId, DeltaTable>` (以前は `HashMap`) 多言語表は実行や process によらず同じ byte に書かれる (以前は hash の順で書くたびに変わった) 以前に書いた file はそのまま読める `LocaleId` は `PartialOrd` / `Ord`、`DeltaTable::new` は `const`
 - 依存: bincode 1.3 を外し、保存する payload (v2 の payload、v3 の列、対話表、多言語表) は `alice-serial` (git、branch main、feature `serde`) の `bincode1` で読み書きする 書く byte は bincode 1.3.3 と同じ 読む時は payload の後ろに残る byte を拒む (bincode 1 は無視していた、各 stream は payload 1 つだけを持つ)

@@ -483,8 +483,8 @@ impl ColumnarPayload {
             }
             PatternType::Date => {
                 // Try to parse as epoch days
-                if let Some(days) =
-                    parse_date_to_days(text).filter(|&d| format_date_from_days(d) == text)
+                if let Some(days) = parse_date_to_days(text)
+                    .filter(|&d| format_date_from_days(d).as_deref() == Some(text))
                 {
                     self.date_days.push(days);
                     (8u8, (self.date_days.len() - 1) as u32)
@@ -562,7 +562,7 @@ impl ColumnarPayload {
             8 => {
                 // Date as epoch days (u32)
                 let days = *self.date_days.get(idx)?;
-                format_date_from_days(days)
+                return format_date_from_days(days);
             }
             9 => {
                 // Time as milliseconds from midnight (u32)
@@ -751,9 +751,11 @@ pub(crate) fn parse_date_to_days(s: &str) -> Option<u32> {
     None
 }
 
-/// Format epoch days back to date string (YYYY-MM-DD format)
-pub(crate) fn format_date_from_days(days: u32) -> String {
-    time_text::date_text(i64::from(days)).expect("a u32 of days is a date of the calendar")
+/// Format epoch days back to date string (YYYY-MM-DD format); `None` for days
+/// the calendar does not reach (not one a u32 can hold today, but the stored
+/// value is read back from a payload, so it is not assumed)
+pub(crate) fn format_date_from_days(days: u32) -> Option<String> {
+    time_text::date_text(i64::from(days))
 }
 
 /// Time formats for parsing
@@ -1017,7 +1019,7 @@ mod tests {
     fn test_date_to_days_roundtrip() {
         let days = parse_date_to_days("2024-01-15").unwrap();
         let formatted = format_date_from_days(days);
-        assert_eq!(formatted, "2024-01-15");
+        assert_eq!(formatted.as_deref(), Some("2024-01-15"));
     }
 
     #[test]

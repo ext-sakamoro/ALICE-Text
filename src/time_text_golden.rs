@@ -169,7 +169,7 @@ fn golden() -> String {
                 col.cached_format_idx
             ),
             opt(days),
-            opt(days.map(format_date_from_days)),
+            opt(days.and_then(format_date_from_days)),
             opt(time),
             opt(time.map(format_time_from_ms)),
             opt(parse_query_timestamp_ms(&s)),
