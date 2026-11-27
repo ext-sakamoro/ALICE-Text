@@ -66,6 +66,6 @@ skip-tree = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# ALICE-ML, ALICE-Serial and ALICE-Zip, exactly (git + branch main in Cargo.toml), and
-# ALICE-DetMath, which alice-zip and alice-ml take from git main
-allow-git = ["https://github.com/ext-sakamoro/ALICE-DetMath", "https://github.com/ext-sakamoro/ALICE-ML", "https://github.com/ext-sakamoro/ALICE-Serial", "https://github.com/ext-sakamoro/ALICE-Zip"]
+# ALICE-Ephemeris, ALICE-ML, ALICE-Serial and ALICE-Zip, exactly (git + branch main in Cargo.toml),
+# and ALICE-DetMath, which alice-ephemeris, alice-zip and alice-ml take from git main
+allow-git = ["https://github.com/ext-sakamoro/ALICE-DetMath", "https://github.com/ext-sakamoro/ALICE-Ephemeris", "https://github.com/ext-sakamoro/ALICE-ML", "https://github.com/ext-sakamoro/ALICE-Serial", "https://github.com/ext-sakamoro/ALICE-Zip"]
