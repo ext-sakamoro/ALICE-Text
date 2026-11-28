@@ -219,6 +219,7 @@ impl CompressionStats {
 
 /// Main ALICE-Text compressor (v2: uses `TunedCompressor` with Zstd + Columnar encoding)
 pub struct ALICEText {
+    mode: EncodingMode,
     tuned: TunedCompressor,
     legacy_decoder: ExceptionDecoder,
     last_stats: Option<CompressionStats>,
@@ -227,20 +228,37 @@ pub struct ALICEText {
 impl ALICEText {
     /// Create a new ALICE-Text instance
     #[must_use]
-    pub fn new(_mode: EncodingMode) -> Self {
+    pub fn new(mode: EncodingMode) -> Self {
         Self {
+            mode,
             tuned: TunedCompressor::default_balanced(),
             legacy_decoder: ExceptionDecoder::new(),
             last_stats: None,
         }
     }
 
-    /// Compress text to bytes (uses `TunedCompressor` v2)
+    /// Compress text to bytes: `Pattern` uses `TunedCompressor` (v2 container), `NGram` the n-gram
+    /// `ExceptionEncoder` (v1 container); `decompress` reads both
     ///
     /// # Errors
     ///
     /// Returns an error if the underlying compression fails.
     pub fn compress(&mut self, text: &str) -> Result<Vec<u8>> {
+        if self.mode == EncodingMode::NGram {
+            // the n-gram encoder writes the v1 container (version byte 1, mode byte 1), which `decompress`
+            // reads through the legacy decoder
+            let encoder = ExceptionEncoder::new(EncodingMode::NGram);
+            let encoded = encoder.encode(text)?;
+            let compressed = encoder.to_bytes(&encoded)?;
+            self.last_stats = Some(CompressionStats {
+                original_size: text.len(),
+                compressed_size: compressed.len(),
+                token_count: encoded.token_count,
+                exception_count: encoded.exception_count,
+                pattern_count: 0,
+            });
+            return Ok(compressed);
+        }
         let compressed = self.tuned.compress(text)?;
 
         // Update stats from TunedCompressor
@@ -364,16 +382,19 @@ mod python_bindings {
     impl PyALICEText {
         #[new]
         #[pyo3(signature = (mode = "pattern"))]
-        fn new(mode: &str) -> Self {
-            // any value other than "ngram" selects the pattern mode
-            let mode = if mode == "ngram" {
-                EncodingMode::NGram
-            } else {
-                EncodingMode::Pattern
+        fn new(mode: &str) -> PyResult<Self> {
+            let mode = match mode {
+                "pattern" => EncodingMode::Pattern,
+                "ngram" => EncodingMode::NGram,
+                other => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "mode must be \"pattern\" or \"ngram\" (got {other:?})"
+                    )))
+                }
             };
-            Self {
+            Ok(Self {
                 inner: ALICEText::new(mode),
-            }
+            })
         }
 
         fn compress(&mut self, py: Python<'_>, text: &str) -> PyResult<Vec<u8>> {
@@ -390,6 +411,11 @@ mod python_bindings {
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
         }
     }
+
+    // CPython allocates every object (and the pyclass contents inside it) on a 16-byte boundary; a pyclass
+    // whose contents need a larger alignment is undefined behaviour (debug builds abort with a misaligned
+    // pointer dereference, release builds run silently on a misaligned address). Hold such data in a Box.
+    const _: () = assert!(core::mem::align_of::<PyALICEText>() <= 16);
 
     #[pymodule]
     fn alice_text(m: &Bound<'_, PyModule>) -> PyResult<()> {

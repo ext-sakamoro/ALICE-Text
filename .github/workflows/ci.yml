@@ -68,6 +68,22 @@ jobs:
 
   # The declared `rust-version` compiled with exactly that toolchain. Bump
   # `rust-version` in Cargo.toml and the version below in the same commit.
+  python:
+    # the python feature on the runner image's own python3 (no setup-python pin): the extension built (debug, so
+    # pyo3's alignment check runs) and imported, both encoding modes round-tripped and told apart by their
+    # container bytes, an unknown mode and corrupt input refused
+    name: Python bindings (python feature, runner python3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Python binding tests
+        run: |
+          python3 --version
+          python3 scripts/test_python_bindings.py
+
   msrv:
     name: MSRV (rust-version = 1.87)
     runs-on: ubuntu-latest
