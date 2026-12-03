@@ -26,11 +26,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      # each test run goes through scripts/tests_ran_evidence.py: one pipe for cargo's and the test binaries'
+      # output, and what ran written to tests-ran/<step>.json (read by the tests-ran check); the exit code is cargo's
+      # (bash on every OS: windows-latest's default shell is PowerShell, where python3 may be absent)
       - name: Test (unit + doc, default features)
-        run: cargo test
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" scripts/tests_ran_evidence.py --step "default-$RUNNER_OS-$RUNNER_ARCH" -- cargo test
 
       - name: Test (unit + doc, ffi)
-        run: cargo test --features ffi
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" scripts/tests_ran_evidence.py --step "ffi-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features ffi
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: tests-ran-test-${{ matrix.os }}
+          path: tests-ran/
+          if-no-files-found: error
 
       - name: Example (text_law)
         run: cargo run --example text_law
@@ -61,6 +77,8 @@ jobs:
         run: python3 scripts/feature_check.py --ci
       - name: alice-dup-check (tests of the checker)
         run: python3 scripts/alice_dup_check.py --self-test
+      - name: Tests of the test-evidence wrapper (scripts/tests_ran_evidence.py)
+        run: python3 scripts/test_tests_ran_evidence.py
       - name: alice-dup-check (no alice-* crate is linked twice in one build)
         run: python3 scripts/alice_dup_check.py . fuzz
       - name: bincode absent from the dependency graph (the payloads use alice-serial's bincode1)

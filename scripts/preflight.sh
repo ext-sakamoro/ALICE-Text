@@ -6,7 +6,7 @@
 # Run `--quick` before every push.
 #
 # usage: scripts/preflight.sh [--quick]   (--quick skips the test / bench suites)
-# generator rev eac8a868aa22d7410344c5257e4b03ab4565e422
+# generator rev edb1000218dfdd0f50ea8af5b3fecaed87e5e964
 set -euo pipefail
 [ -z "${ALICE_PREFLIGHT_RUNNING:-}" ] || { echo "preflight: already running in this process tree (pid ${ALICE_PREFLIGHT_RUNNING}): a step runs this file again" >&2; exit 1; }
 export ALICE_PREFLIGHT_RUNNING=$$
@@ -22,7 +22,8 @@ cd "$(dirname "$0")/.."
 # the classes write work tickets and use the same sort, so old and new waiters agree on the order. A ticket whose
 # keeper is gone (a crash) is skipped and removed. A priority file ($ALICE_HEAVY_SLOT_DIR/priority: one label per
 # line, top first; `#` starts a comment) ranks the waiters whose label is a line or starts with "<line>-" before all
-# others: their tickets are named `00<rank, 2 digits><0 land | 1 work><start time>-<pid>`, so they sort first for
+# others; a line `<label>@<sha prefix, 7-40 hex>` ranks only the waiter of that label whose checkout's HEAD starts with
+# the prefix (labels are not unique: 11-30 four receipts waited as one label, and ranking one reordered them all): their tickets are named `00<rank, 2 digits><0 land | 1 work><start time>-<pid>`, so they sort first for
 # every copy of this block, an older one too (it sorts the names). A waiter re-reads the file each poll and renames
 # its ticket when its rank changes; an unlisted label keeps the names above; a line that is not a label is ignored
 # with a warning; a rank never takes a held slot. The light slot (heavy_slot_acquire <label> <tool> <class> light)
@@ -199,6 +200,10 @@ heavy_slot_acquire() {
       $touched = time;
     }
     my %warned;
+    # the commit this take is for (a priority line `<label>@<sha prefix>` ranks only the take of that commit: a label
+    # is not unique, the four cheap receipts of 11-30 all waited as g11-no-panic-scanner, and ranking one ranked all)
+    my $headsha = `git rev-parse HEAD 2>/dev/null` // ""; chomp $headsha;
+    $headsha = "" unless $headsha =~ /^[0-9a-f]{40}$/;
     my $name = sub {
       my $r;
       if (defined $label && open(my $pf, "<", "$dir/priority")) {
@@ -206,11 +211,12 @@ heavy_slot_acquire() {
         while (my $line = <$pf>) {
           $ln++; chomp $line; (my $l = $line) =~ s/#.*//; $l =~ s/^\s+|\s+$//g;
           next if $l eq "";
-          if ($l !~ /^[A-Za-z0-9._-]+$/) {
-            print STDERR "heavy slot: priority file line $ln ignored (not a label): $line\n" unless $warned{$ln}++;
+          if ($l !~ /^([A-Za-z0-9._-]+)(?:@([0-9a-f]{7,40}))?$/) {
+            print STDERR "heavy slot: priority file line $ln ignored (not a label or label\@sha): $line\n" unless $warned{$ln}++;
             next;
           }
-          if ($label eq $l || index($label, "$l-") == 0) { $r = $i; last }
+          my ($ll, $ls) = ($1, $2);
+          if (($label eq $ll || index($label, "$ll-") == 0) && (!defined $ls || ($headsha ne "" && index($headsha, $ls) == 0))) { $r = $i; last }
           last if ++$i > 99;
         }
         close $pf;
@@ -597,6 +603,7 @@ heavy_slot_watch() {
     peak=0 samples=0 noted=0
   d=$(heavy_slot_dir)
   self=$(exec sh -c 'echo "$PPID"')
+  heavy_slot_loop_register
   if kill -0 "$root" 2>/dev/null && ! heavy_slot_alive "$root"; then
     echo "[heavy-slot] note: ps does not show pid $root here, so the memory cap is off" >&2
     return 0
@@ -660,6 +667,44 @@ heavy_slot_watch() {
   done
   if [ "${ALICE_HEAVY_SLOT_RSS_REPORT:-}" = 1 ]; then echo "[heavy-slot] RSS peak $peak MiB over $samples samples" >&2; fi
   return 0
+}
+# heavy-slot's own loops (the memory watch, the light / CPU / wall guards) fork ps and python every poll; a CPU guard
+# that counts reaped children would count that as the guarded tree's work (11-30: run-preflight's memory watch, in the
+# tree it guards, showed 0.24 CPU s/s, so a sleeping preflight never looked hung). Each loop registers itself here:
+# a file named by its pid holding its start time, in a fixed per-user directory (never from env or an argument, so
+# no caller can point the guard at a list of its own), written only by heavy_slot_loop_register for the calling
+# shell's own pid. The guard drops a registered loop and its descendants from the tree while the pid's start time
+# still matches (a reused pid does not inherit the entry; a stale entry is removed), and never the tree's root or
+# one of its ancestors (dd 11-30). What it allows (07a, accepted): a process inside a guarded tree that sources this
+# file and calls heavy_slot_loop_register takes itself and its descendants out of the CPU count (never the root or
+# an ancestor of it); the wall ceiling still bounds that tree.
+# a process's start time as one word (ps lstart): with the pid it names one process, a pid that was reused does not
+# (LC_ALL=C: the date is written in the locale, and a take whose environment was dropped would read another spelling)
+heavy_slot_proc_start() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_' | sed 's/^_//; s/_$//'; }
+heavy_slot_loop_dir() { echo "/tmp/alice-heavy-slot-loops.$(id -u)"; }
+heavy_slot_loop_register() {
+  local d me st
+  d=$(heavy_slot_loop_dir)
+  mkdir -p -m 700 "$d" 2>/dev/null || return 0
+  [ -O "$d" ] && [ ! -L "$d" ] || return 0
+  me=$(exec sh -c 'echo "$PPID"')  # (the calling shell: the substitution's sh is exec'd, its parent is the caller)
+  st=$(heavy_slot_proc_start "$me")
+  [ -n "$st" ] && printf '%s\n' "$st" > "$d/$me" 2>/dev/null
+  return 0
+}
+# the registered loops still alive as `<pid>` lines (a stale entry, its pid gone or started at another time, is removed)
+heavy_slot_loops_live() {
+  local d f pid want have
+  d=$(heavy_slot_loop_dir)
+  [ -d "$d" ] && [ -O "$d" ] && [ ! -L "$d" ] || return 0
+  for f in "$d"/*; do
+    [ -f "$f" ] || continue
+    pid=${f##*/}
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    want=$(head -n 1 "$f" 2>/dev/null)
+    have=$(heavy_slot_proc_start "$pid")
+    if [ -n "$have" ] && [ "$have" = "$want" ]; then echo "$pid"; else rm -f "$f"; fi
+  done
 }
 # --- heavy slot (end) ---
 heavy_slot_acquire "$(basename "$PWD")" preflight || exit 1
@@ -763,6 +808,12 @@ step "ci.yml / clippy: alice-dup-check (tests of the checker)"
 (
   gh_step ci.yml.clippy
 ( export CARGO_TERM_COLOR="always"; python3 scripts/alice_dup_check.py --self-test )
+)
+
+step "ci.yml / clippy: Tests of the test-evidence wrapper (scripts/tests_ran_evidence.py)"
+(
+  gh_step ci.yml.clippy
+( export CARGO_TERM_COLOR="always"; python3 scripts/test_tests_ran_evidence.py )
 )
 
 step "ci.yml / clippy: alice-dup-check (no alice-* crate is linked twice in one build)"
@@ -932,13 +983,21 @@ fi
 step "ci.yml / test: Test (unit + doc, default features)"
 (
   gh_step ci.yml.test
-( export CARGO_TERM_COLOR="always"; cargo test )
+(
+  export CARGO_TERM_COLOR="always"
+  py=$(command -v python3 || command -v python)
+  "$py" scripts/tests_ran_evidence.py --step "default-$RUNNER_OS-$RUNNER_ARCH" -- cargo test
+)
 )
 
 step "ci.yml / test: Test (unit + doc, ffi)"
 (
   gh_step ci.yml.test
-( export CARGO_TERM_COLOR="always"; cargo test --features ffi )
+(
+  export CARGO_TERM_COLOR="always"
+  py=$(command -v python3 || command -v python)
+  "$py" scripts/tests_ran_evidence.py --step "ffi-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features ffi
+)
 )
 
 step "security-audit.yml / audit: Run cargo audit"

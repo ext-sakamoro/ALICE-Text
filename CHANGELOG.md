@@ -4,6 +4,9 @@ All notable changes to ALICE-Text will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- CI: Test job の `cargo test` 2 step を `scripts/tests_ran_evidence.py` で包み、走った試験を step ごとの JSON (artifact `tests-ran-*`) に残す wrapper は cargo の exit code をそのまま返し、native の test binary は `--list` の件数と ran + ignored + filtered out を突き合わせる (ALICE-Law から写した共有 file 3 つ)
+
 ### Added
 - 試験 `scripts/test_python_bindings.py`: `python` 拡張を実行中の python 用に debug で build して import し、両 mode の往復 (ASCII の log、複数行、日本語、絵文字、空)、mode ごとの container の bytes、繰り返しの log の圧縮、未知の mode と壊れた入力の拒否を確かめる 7 本 (試験 0 本は失敗) pyclass に `align_of <= 16` の compile 時 assert
 - CI: `python` job (runner の python3 で上の試験) これまで Python の拡張は CI で import されていなかった
