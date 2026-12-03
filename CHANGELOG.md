@@ -4,9 +4,6 @@ All notable changes to ALICE-Text will be documented in this file.
 
 ## [Unreleased]
 
-### Changed
-- CI: Test job の `cargo test` 2 step を `scripts/tests_ran_evidence.py` で包み、走った試験を step ごとの JSON (artifact `tests-ran-*`) に残す wrapper は cargo の exit code をそのまま返し、native の test binary は `--list` の件数と ran + ignored + filtered out を突き合わせる (ALICE-Law から写した共有 file 3 つ)
-
 ### Added
 - 試験 `scripts/test_python_bindings.py`: `python` 拡張を実行中の python 用に debug で build して import し、両 mode の往復 (ASCII の log、複数行、日本語、絵文字、空)、mode ごとの container の bytes、繰り返しの log の圧縮、未知の mode と壊れた入力の拒否を確かめる 7 本 (試験 0 本は失敗) pyclass に `align_of <= 16` の compile 時 assert
 - CI: `python` job (runner の python3 で上の試験) これまで Python の拡張は CI で import されていなかった
@@ -28,6 +25,7 @@ All notable changes to ALICE-Text will be documented in this file.
 - `README_JP.md` (renamed from `README_ja.md`)
 
 ### Changed
+- CI: Test job の `cargo test` 2 step を `scripts/tests_ran_evidence.py` で包み、走った試験を step ごとの JSON (artifact `tests-ran-*`) に残す wrapper は cargo の exit code をそのまま返し、native の test binary は `--list` の件数と ran + ignored + filtered out を突き合わせる (ALICE-Law から写した共有 file 3 つ)
 - `format_date_from_days` は `Option<String>` を返す (暦の届かない日数で `expect` しない、payload から読み戻す値なので仮定しない) 日付の列の読み出しはその日数で `None`
 - 依存: chrono を外し、日時の読み書き (`TimestampColumn` の timestamp、日付の列の epoch 日、時刻の列の日の ms、query の timestamp) を crate 内の `time_text` (受ける形の pattern を読む) と alice-ephemeris の暦 (日付の検査と epoch 日の変換) にした (chrono は保守が終わり安全な版が無い、RUSTSEC-2026-0543) 保存する payload は変わらない: chrono の実装から取った 6610 行の golden (`tests/fixtures/time_text/golden.tsv`、受ける形とその端) と 1 行ずつ同じ
 - Breaking (3.0.0): `DeltaTable::entries` は `BTreeMap<u32, DialogueEntry>`、`LocalizationTable::locale_deltas` は `BTreeMap<LocaleId, DeltaTable>` (以前は `HashMap`) 多言語表は実行や process によらず同じ byte に書かれる (以前は hash の順で書くたびに変わった) 以前に書いた file はそのまま読める `LocaleId` は `PartialOrd` / `Ord`、`DeltaTable::new` は `const`
