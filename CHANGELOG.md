@@ -55,6 +55,7 @@ All notable changes to ALICE-Text will be documented in this file.
 - unused dependencies `log` and `bytemuck`
 
 ### Fixed
+- 試験 `scripts/test_tests_ran_evidence.py` が Windows で走らなかった: 偽の試験 command と binary を shell script でなく実行中の Python で動かし、Windows では binary を `.cmd` から起動する (assert は不変、ALICE-Law の写しと同じ bytes)
 - `ALICEText::new(mode)` は mode を読み捨てていた (`compress(text, EncodingMode::NGram)` も Python の `PyALICEText("ngram")` も pattern と同じ bytes を出していた) `NGram` は n-gram の `ExceptionEncoder` で v1 の container (mode byte 1) を書く `Pattern` の出力は変わらない 修正前に書いた stream (どちらの mode を指定したものも v2) は今までどおり復元できる (`tests/mode_routing.rs` に修正前の出力を golden として置く) `NGram` を指定していた利用側は出力の bytes が変わる (復元は `decompress` が自動で判別する)
 - Python の `PyALICEText(mode)` は未知の mode を黙って pattern にしていた `ValueError` を返す
 - Zstd streams were decoded without a size limit, so a frame of a few kilobytes could expand to gigabytes (format v2, v3 and dialogue / localization tables). The v3 writer now records each column's decompressed size in `uncompressed_size` (it wrote 0 before) and the reader decodes no further than that size and rejects a column that expands to any other size; streams without a recorded size (v2, dialogue tables, v3 columns with `uncompressed_size == 0` from earlier versions) are limited to 256 MiB. The format version is unchanged and earlier files remain readable. **Behavior change:** `compress` / `compress_table` / `compress_localization` return `EncodingError` when the serialized payload of one call exceeds 256 MiB, instead of writing a stream that the reader would refuse
