@@ -91,4 +91,3 @@ dmypy.json
 
 # Rust
 /target/
-/Cargo.lock
