@@ -86,7 +86,7 @@ fn main() -> Result<(), LawError> {
     assert_eq!(law.learned_rate(), 0.1); // 1 skeleton over 10 lines
 
     let policy = IngestPolicy { abs_tolerance: 0.01, break_factor: 4.0 };
-    let verdict = law.ingest("2024-01-16 08:00:00 request 99 accepted\n", &policy);
+    let verdict = law.ingest("2024-01-16 08:00:00 request 990 accepted\n", &policy);
     assert!(matches!(verdict, TextVerdict::Supports { rate } if rate == 0.0));
     Ok(())
 }

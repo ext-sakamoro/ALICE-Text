@@ -5,7 +5,7 @@
 //! numbered placeholder. What is left is the line's *skeleton*:
 //!
 //! ```text
-//! 2024-01-15 10:30:45 INFO request 17 accepted   →   {0} {1} request {2} accepted
+//! 2024-01-15 10:30:45 INFO request 170 accepted  →   {0} {1} request {2} accepted
 //! ```
 //!
 //! [`TextLaw`] treats "the next line has a skeleton that was seen before" as
@@ -60,7 +60,7 @@
 //! assert_eq!(law.learned_rate(), 0.1); // 1 skeleton over 10 lines
 //!
 //! let policy = IngestPolicy { abs_tolerance: 0.01, break_factor: 4.0 };
-//! let more = "2024-01-16 08:00:00 request 99 accepted\n";
+//! let more = "2024-01-16 08:00:00 request 990 accepted\n";
 //! assert!(matches!(law.ingest(more, &policy), TextVerdict::Supports { rate } if rate == 0.0));
 //! # Ok::<(), alice_zip::law::LawError>(())
 //! ```
