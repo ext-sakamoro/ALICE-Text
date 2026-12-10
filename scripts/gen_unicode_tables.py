@@ -310,7 +310,7 @@ def generate() -> str:
         "#[derive(Debug, Clone, Copy, PartialEq, Eq)]",
         "pub enum Gcb {",
     ]
-    gnames = [wb_name(v) for v in GB_VALUES]
+    gnames = [{"LV": "Lv", "LVT": "Lvt"}.get(v, wb_name(v)) for v in GB_VALUES]
     out += [f"    {n}," for n in gnames]
     out += ["}", "", "/// `Grapheme_Cluster_Break`, as (first, last, value) ranges sorted by code point.",
             "pub const GRAPHEME_BREAK: &[(u32, u32, Gcb)] = &["]

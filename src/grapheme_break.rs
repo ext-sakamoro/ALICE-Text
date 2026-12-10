@@ -2,7 +2,7 @@
 //!
 //! [`boundaries`] は文の書記素クラスタの境界を byte offset で返し (両端を含む、空文なら空)、[`clusters`] は
 //! 境界の間の部分文字列を順に返す 表は `data/ucd/16.0.0/grapheme-break/` の `GraphemeBreakProperty` と
-//! `DerivedCoreProperties` (Indic_Conjunct_Break、GB9c)、`word-break/emoji-data` (Extended_Pictographic、GB11)
+//! `DerivedCoreProperties` (`Indic_Conjunct_Break`、`GB9c`)、`word-break/emoji-data` (`Extended_Pictographic`、`GB11`)
 //! から `scripts/gen_unicode_tables.py` が生成し ([`GRAPHEME_BREAK_SEMANTICS_ID`] に版と data の hash)、OS の
 //! 表には依らない 適合性は Consortium の `GraphemeBreakTest.txt` の全行で試験する (`tests/grapheme_break.rs`)
 //!
@@ -80,20 +80,20 @@ pub fn boundaries(text: &str) -> Vec<usize> {
             true // GB3
         } else if control(a) || control(b) {
             false // GB4, GB5
-        } else if (a == Gcb::L && matches!(b, Gcb::L | Gcb::V | Gcb::LV | Gcb::LVT))
-            || (matches!(a, Gcb::LV | Gcb::V) && matches!(b, Gcb::V | Gcb::T))
-            || (matches!(a, Gcb::LVT | Gcb::T) && b == Gcb::T)
-        {
-            true // GB6, GB7, GB8
-        } else if matches!(b, Gcb::Extend | Gcb::Zwj | Gcb::SpacingMark) || a == Gcb::Prepend {
-            true // GB9, GB9a, GB9b
-        } else if conjunct && linker && ib == Incb::Consonant {
-            true // GB9c
-        } else if pict_zwj && extended_pictographic(c) {
-            true // GB11
         } else {
-            a == Gcb::RegionalIndicator && b == Gcb::RegionalIndicator && ri % 2 == 1
-            // GB12, GB13
+            // GB6, GB7, GB8 (Hangul syllables)
+            (a == Gcb::L && matches!(b, Gcb::L | Gcb::V | Gcb::Lv | Gcb::Lvt))
+                || (matches!(a, Gcb::Lv | Gcb::V) && matches!(b, Gcb::V | Gcb::T))
+                || (matches!(a, Gcb::Lvt | Gcb::T) && b == Gcb::T)
+                // GB9, GB9a, GB9b
+                || matches!(b, Gcb::Extend | Gcb::Zwj | Gcb::SpacingMark)
+                || a == Gcb::Prepend
+                // GB9c
+                || (conjunct && linker && ib == Incb::Consonant)
+                // GB11
+                || (pict_zwj && extended_pictographic(c))
+                // GB12, GB13
+                || (a == Gcb::RegionalIndicator && b == Gcb::RegionalIndicator && ri % 2 == 1)
         };
         if !no_break {
             out.push(i);
