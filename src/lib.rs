@@ -93,6 +93,7 @@ pub mod unicode_norm;
 // the Unicode tables the normalization forms and the case folding read (generated, see the file header)
 #[rustfmt::skip]
 mod unicode_tables;
+pub mod grapheme_break;
 pub mod word_break;
 pub mod word_list;
 

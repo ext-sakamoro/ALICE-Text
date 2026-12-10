@@ -28,6 +28,7 @@ spec.loader.exec_module(gen)
 PINS = [
     (gen.DATA, "alice-text unicode v1", ROOT / "tests" / "unicode_conformance.rs"),
     (gen.WB_DATA, "alice-text word break v1", ROOT / "tests" / "word_break.rs"),
+    (gen.GB_DATA, "alice-text grapheme break v1", ROOT / "tests" / "grapheme_break.rs"),
 ]
 
 
@@ -39,6 +40,9 @@ def pinned_id(test_file: Path) -> str:
 
 def id_of(directory: Path, head: str) -> str:
     sums = (directory / "SHA256SUMS").read_text(encoding="utf-8")
+    if directory.name == "grapheme-break":
+        # GB11 reads word-break's emoji-data.txt: its line of word-break/SHA256SUMS is part of the grapheme id
+        sums += gen.emoji_line((directory.parent / "word-break" / "SHA256SUMS").read_text(encoding="utf-8"))
     return hashlib.sha256(f"{head}\nunicode 16.0.0\n{sums}".encode()).hexdigest()
 
 
@@ -59,7 +63,7 @@ class Pins(unittest.TestCase):
                 self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), digest, name)
                 compared += 1
             self.assertEqual(id_of(directory, head), pinned_id(test_file), directory)
-        self.assertEqual(compared, 7)
+        self.assertEqual(compared, 10)
 
     def test_a_data_file_edited_with_its_list_gives_another_id_and_another_generated_file(self):
         current = (ROOT / "src" / "unicode_tables.rs").read_text(encoding="utf-8")
@@ -67,7 +71,7 @@ class Pins(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 copy = Path(d) / "16.0.0"
                 shutil.copytree(gen.DATA, copy)
-                target = copy if directory == gen.DATA else copy / "word-break"
+                target = copy if directory == gen.DATA else copy / directory.name
                 name = (target / "SHA256SUMS").read_text(encoding="utf-8").split()[1]
                 with open(target / name, "a", encoding="utf-8") as f:
                     f.write("# an added comment line\n")
@@ -75,12 +79,12 @@ class Pins(unittest.TestCase):
                 # the list now matches the edited file, and the id moves off the literal the Rust test pins
                 self.assertNotEqual(id_of(target, head), pinned_id(test_file), directory)
                 # and the generator, reading the edited copy, writes another file than the checked-in one
-                saved = (gen.DATA, gen.WB_DATA)
-                gen.DATA, gen.WB_DATA = copy, copy / "word-break"
+                saved = (gen.DATA, gen.WB_DATA, gen.GB_DATA)
+                gen.DATA, gen.WB_DATA, gen.GB_DATA = copy, copy / "word-break", copy / "grapheme-break"
                 try:
                     self.assertNotEqual(gen.generate(), current, directory)
                 finally:
-                    gen.DATA, gen.WB_DATA = saved
+                    gen.DATA, gen.WB_DATA, gen.GB_DATA = saved
 
 
 if __name__ == "__main__":

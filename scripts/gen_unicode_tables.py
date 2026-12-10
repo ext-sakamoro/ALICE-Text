@@ -21,6 +21,13 @@ OUT = ROOT / "src" / "unicode_tables.rs"
 FILES = ["CaseFolding.txt", "CompositionExclusions.txt", "NormalizationTest.txt", "UnicodeData.txt"]
 WB_DATA = DATA / "word-break"
 WB_FILES = ["WordBreakProperty.txt", "WordBreakTest.txt", "emoji-data.txt"]
+GB_DATA = DATA / "grapheme-break"
+GB_FILES = ["DerivedCoreProperties.txt", "GraphemeBreakProperty.txt", "GraphemeBreakTest.txt"]
+# the Grapheme_Cluster_Break values, in the order of the generated `Gcb` enum (Other is 0: every code point not
+# listed), and the Indic_Conjunct_Break values (None is 0)
+GB_VALUES = ["Other", "CR", "LF", "Control", "Extend", "ZWJ", "Regional_Indicator", "Prepend", "SpacingMark",
+             "L", "V", "T", "LV", "LVT"]
+INCB_VALUES = ["None", "Consonant", "Extend", "Linker"]
 # the Word_Break values, in the order of the generated `Wb` enum (Other is 0: every code point not listed)
 WB_VALUES = ["Other", "CR", "LF", "Newline", "Extend", "ZWJ", "Regional_Indicator", "Format", "Katakana",
              "Hebrew_Letter", "ALetter", "Single_Quote", "Double_Quote", "MidNumLet", "MidLetter", "MidNum",
@@ -123,6 +130,35 @@ def full_decomposition(cp: int, canon: dict, compat: dict | None) -> list[int]:
     for c in m:
         out.extend(full_decomposition(c, canon, compat))
     return out
+
+
+def incb_ranges(path: Path) -> dict[int, int]:
+    """{code point: Indic_Conjunct_Break value} from DerivedCoreProperties.txt's `range ; InCB; Value` lines"""
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        fields = [x.strip() for x in line.split(";")]
+        if len(fields) != 3 or fields[1] != "InCB":
+            continue
+        value = INCB_VALUES.index(fields[2])
+        a, _, b = fields[0].partition("..")
+        for cp in range(int(a, 16), int(b or a, 16) + 1):
+            if cp in out:
+                sys.exit(f"{path.name}: {cp:04X} has two InCB values")
+            out[cp] = value
+    if not out:
+        sys.exit(f"{path.name}: no InCB line read")
+    return out
+
+
+def emoji_line(wb_sums: str) -> str:
+    """the emoji-data.txt line of word-break/SHA256SUMS, newline included"""
+    lines = [line + "\n" for line in wb_sums.splitlines() if line.endswith("emoji-data.txt")]
+    if len(lines) != 1:
+        sys.exit("SHA256SUMS: no single emoji-data.txt line")
+    return lines[0]
 
 
 def ranges(values: dict[int, int]) -> list[tuple[int, int, int]]:
@@ -246,6 +282,49 @@ def generate() -> str:
             "pub const EXTENDED_PICTOGRAPHIC: &[(u32, u32)] = &["]
     pr = [(a, b) for a, b, _ in ranges(pict)]
     out += [f"    {', '.join(f'({a:#07x}, {b:#07x})' for a, b in pr[i:i + 6])}," for i in range(0, len(pr), 6)]
+    out += ["];", ""]
+
+    # UAX #29 extended grapheme clusters: Grapheme_Cluster_Break, Indic_Conjunct_Break (GB9c) and the
+    # Extended_Pictographic table above (GB11)
+    gb_sums = checked_sums(GB_DATA, GB_FILES)
+    gb = property_ranges(GB_DATA / "GraphemeBreakProperty.txt", {v: i for i, v in enumerate(GB_VALUES) if i})
+    incb = incb_ranges(GB_DATA / "DerivedCoreProperties.txt")
+    gb_id = hashlib.sha256(
+        f"alice-text grapheme break v1\nunicode {version}\n{gb_sums}{emoji_line(wb_sums)}".encode()
+    ).digest()
+    # (GB11 reads the Extended_Pictographic table written above from word-break/emoji-data.txt; its SHA256SUMS
+    # line is part of the id, so another emoji-data is another grapheme id too)
+    out += ["// UAX #29 grapheme clusters, from data/ucd/" + version + "/grapheme-break/ (SHA256SUMS there) and",
+            "// word-break/emoji-data.txt:"]
+    out += [f"//   {line}" for line in gb_sums.splitlines()]
+    out += [
+        "",
+        "/// SHA-256 of `alice-text grapheme break v1\\nunicode <version>\\n`, the grapheme-break files' SHA256SUMS",
+        "/// and the emoji-data.txt line of word-break/SHA256SUMS.",
+        "pub const GRAPHEME_BREAK_SEMANTICS_ID: [u8; 32] = [",
+        "    " + ", ".join(f"{b:#04x}" for b in gb_id[:16]) + ",",
+        "    " + ", ".join(f"{b:#04x}" for b in gb_id[16:]) + ",",
+        "];",
+        "",
+        "/// The `Grapheme_Cluster_Break` values (`Other` for every code point the property file does not list).",
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]",
+        "pub enum Gcb {",
+    ]
+    gnames = [wb_name(v) for v in GB_VALUES]
+    out += [f"    {n}," for n in gnames]
+    out += ["}", "", "/// `Grapheme_Cluster_Break`, as (first, last, value) ranges sorted by code point.",
+            "pub const GRAPHEME_BREAK: &[(u32, u32, Gcb)] = &["]
+    gr = ranges(gb)
+    out += [f"    {', '.join(f'({a:#07x}, {b:#07x}, Gcb::{gnames[c]})' for a, b, c in gr[i:i + 3])},"
+            for i in range(0, len(gr), 3)]
+    out += ["];", "", "/// The `Indic_Conjunct_Break` values (`None` for every code point not listed).",
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq)]", "pub enum Incb {"]
+    out += [f"    {v}," for v in INCB_VALUES]
+    out += ["}", "", "/// `Indic_Conjunct_Break`, as (first, last, value) ranges sorted by code point.",
+            "pub const INDIC_CONJUNCT_BREAK: &[(u32, u32, Incb)] = &["]
+    ir = ranges(incb)
+    out += [f"    {', '.join(f'({a:#07x}, {b:#07x}, Incb::{INCB_VALUES[c]})' for a, b, c in ir[i:i + 3])},"
+            for i in range(0, len(ir), 3)]
     out += ["];", ""]
     assert S_COUNT == 11172
     return "\n".join(out)
