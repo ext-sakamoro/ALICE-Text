@@ -135,7 +135,7 @@ pub use query_engine::{
     MmapSource, Op, QueryBuilder, QueryEngine, QueryResult, QueryRow, QuerySource,
 };
 
-pub use standardized_variants::{compat_svs_of, compat_to_svs};
+pub use standardized_variants::{compat_svs_of, compat_to_svs, is_variation_selector};
 pub use unicode_norm::{
     is_ascii_only, is_combining, is_normalized, strip_accents, to_nfc, to_nfd, NormForm,
 };

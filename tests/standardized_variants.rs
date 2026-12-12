@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use alice_text::grapheme_break::clusters;
 use alice_text::standardized_variants::{
-    compat_svs_len, compat_svs_of, compat_to_svs, COMPAT_SVS_SEMANTICS_ID,
+    compat_svs_len, compat_svs_of, compat_to_svs, is_variation_selector, COMPAT_SVS_SEMANTICS_ID,
 };
 use alice_text::to_nfc;
 
@@ -143,4 +144,53 @@ fn semantics_id_pins_the_version_and_data() {
         .map(|i| u8::from_str_radix(&ID_HEX[i..i + 2], 16).unwrap())
         .collect();
     assert_eq!(COMPAT_SVS_SEMANTICS_ID.to_vec(), want);
+}
+
+#[test]
+fn every_sequence_is_one_grapheme_cluster_after_nfc() {
+    let v = variants();
+    let mut one = 0usize;
+    for (&compat, &(base, selector)) in &v {
+        let want: String = [base, selector].iter().collect();
+        let drawn = to_nfc(&compat_to_svs(&compat.to_string()));
+        let got: Vec<&str> = clusters(&drawn).collect();
+        assert_eq!(got, vec![want.as_str()], "{:04X}", compat as u32);
+        one += 1;
+    }
+    assert_eq!(one, LINES);
+}
+
+#[test]
+fn a_typed_selector_replaces_the_standardized_one() {
+    // expected output written by hand from the 16.0.0 line `795E FE00; CJK COMPATIBILITY IDEOGRAPH-FA19;`
+    assert_eq!(compat_to_svs("\u{FA19}"), "\u{795E}\u{FE00}");
+    assert_eq!(compat_to_svs("\u{FA19}\u{FE00}"), "\u{795E}\u{FE00}");
+    assert_eq!(compat_to_svs("\u{FA19}\u{E0100}"), "\u{795E}\u{E0100}");
+    assert_eq!(compat_to_svs("\u{FA19}\u{FE01}"), "\u{795E}\u{FE01}");
+    // a selector after a character that is not a compatibility ideograph is left as typed
+    assert_eq!(compat_to_svs("\u{845B}\u{E0100}"), "\u{845B}\u{E0100}");
+    // a compatibility ideograph followed by another compatibility ideograph: each gets its own sequence
+    assert_eq!(
+        compat_to_svs("\u{FA19}\u{FA19}"),
+        "\u{795E}\u{FE00}\u{795E}\u{FE00}"
+    );
+    // and the typed sequence stays one cluster through NFC
+    let drawn = to_nfc(&compat_to_svs("\u{FA19}\u{E0100}"));
+    assert_eq!(
+        clusters(&drawn).collect::<Vec<_>>(),
+        vec!["\u{795E}\u{E0100}"]
+    );
+}
+
+#[test]
+fn variation_selectors_are_the_two_ranges() {
+    let n = (0..=0x10_FFFF)
+        .filter_map(char::from_u32)
+        .filter(|&c| is_variation_selector(c))
+        .count();
+    // VS1-VS16 and VS17-VS256
+    assert_eq!(n, 16 + 240);
+    assert!(is_variation_selector('\u{FE00}') && is_variation_selector('\u{E01EF}'));
+    assert!(!is_variation_selector('\u{FDFF}') && !is_variation_selector('\u{FE10}'));
+    assert!(!is_variation_selector('\u{E00FF}') && !is_variation_selector('\u{E01F0}'));
 }

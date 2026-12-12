@@ -26,15 +26,31 @@ pub fn compat_svs_of(c: char) -> Option<(char, char)> {
     Some((char::from_u32(base)?, char::from_u32(selector)?))
 }
 
+/// 異体字セレクタ (VS1-VS16 U+FE00-U+FE0F と VS17-VS256 U+E0100-U+E01EF)
+#[must_use]
+pub const fn is_variation_selector(c: char) -> bool {
+    matches!(c as u32, 0xFE00..=0xFE0F | 0xE0100..=0xE01EF)
+}
+
 /// 文の CJK 互換漢字を、それぞれの標準化された異体字の並びに置き換える (それ以外の字はそのまま)
+///
+/// 互換漢字の直後に異体字セレクタが打たれていれば、標準化されたセレクタでなく打たれたセレクタを基底に付ける
+/// (例: U+FA19 U+E0100 → U+795E U+E0100) 基底の直後の 1 つだけが意味を持つので、両方を並べると打たれた方の
+/// 指定が意味を失う 描く側の書体に基底 + 打たれたセレクタの字形が無い時は、標準化された形に黙って戻さず、
+/// 描けない字として示す (この関数は字形を選ばない)
 #[must_use]
 pub fn compat_to_svs(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for c in input.chars() {
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
         match compat_svs_of(c) {
             Some((base, selector)) => {
                 out.push(base);
-                out.push(selector);
+                match chars.peek() {
+                    // the typed selector stays and replaces the standardized one
+                    Some(&typed) if is_variation_selector(typed) => {}
+                    _ => out.push(selector),
+                }
             }
             None => out.push(c),
         }

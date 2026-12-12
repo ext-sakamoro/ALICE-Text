@@ -211,6 +211,12 @@ def compat_svs() -> list[tuple[int, int, int]]:
         rows[compat] = (seq[0], seq[1])
     if not rows:
         sys.exit("StandardizedVariants.txt: no CJK compatibility ideograph lines read")
+    # the compatibility ideograph named in the description decomposes, in UnicodeData, to exactly the base
+    _, canon, _ = unicode_data()
+    for compat, (base, _) in rows.items():
+        if canon.get(compat) != [base]:
+            sys.exit(f"StandardizedVariants.txt: {compat:04X} has base {base:04X}, UnicodeData's canonical "
+                     f"decomposition is {canon.get(compat)}")
     return sorted((c, b, v) for c, (b, v) in rows.items())
 
 
