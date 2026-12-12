@@ -69,7 +69,7 @@ fn every_compatibility_line_maps_to_its_sequence() {
     assert_eq!(compat_svs_len(), LINES, "table rows");
     let mut failures = Vec::new();
     for (&compat, &(base, selector)) in &v {
-        let want: String = [base, selector].iter().collect();
+        let want = format!("{base}{selector}");
         if compat_svs_of(compat) != Some((base, selector))
             || compat_to_svs(&compat.to_string()) != want
         {
@@ -119,7 +119,7 @@ fn nfc_keeps_the_sequence() {
     let v = variants();
     let mut kept = 0usize;
     for (&compat, &(base, selector)) in &v {
-        let want: String = [base, selector].iter().collect();
+        let want = format!("{base}{selector}");
         // plain NFC folds the compatibility ideograph into its base and the variant is lost
         assert_eq!(to_nfc(&compat.to_string()), base.to_string());
         assert_eq!(to_nfc(&compat_to_svs(&compat.to_string())), want);
@@ -151,7 +151,7 @@ fn every_sequence_is_one_grapheme_cluster_after_nfc() {
     let v = variants();
     let mut one = 0usize;
     for (&compat, &(base, selector)) in &v {
-        let want: String = [base, selector].iter().collect();
+        let want = format!("{base}{selector}");
         let drawn = to_nfc(&compat_to_svs(&compat.to_string()));
         let got: Vec<&str> = clusters(&drawn).collect();
         assert_eq!(got, vec![want.as_str()], "{:04X}", compat as u32);
