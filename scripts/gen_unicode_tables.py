@@ -28,6 +28,11 @@ GB_FILES = ["DerivedCoreProperties.txt", "GraphemeBreakProperty.txt", "GraphemeB
 GB_VALUES = ["Other", "CR", "LF", "Control", "Extend", "ZWJ", "Regional_Indicator", "Prepend", "SpacingMark",
              "L", "V", "T", "LV", "LVT"]
 INCB_VALUES = ["None", "Consonant", "Extend", "Linker"]
+SV_DATA = DATA / "variants"
+SV_FILES = ["StandardizedVariants.txt"]
+# the CJK compatibility ideographs' lines of StandardizedVariants.txt: "<base> <selector>; CJK COMPATIBILITY
+# IDEOGRAPH-<compat>;" (Unicode §23.4), the sequence NFC would otherwise fold the compat ideograph into
+SV_COMPAT_PREFIX = "CJK COMPATIBILITY IDEOGRAPH-"
 # the Word_Break values, in the order of the generated `Wb` enum (Other is 0: every code point not listed)
 WB_VALUES = ["Other", "CR", "LF", "Newline", "Extend", "ZWJ", "Regional_Indicator", "Format", "Katakana",
              "Hebrew_Letter", "ALetter", "Single_Quote", "Double_Quote", "MidNumLet", "MidLetter", "MidNum",
@@ -187,6 +192,28 @@ def flat(mapping: dict[int, list[int]], name: str) -> list[str]:
     return lines
 
 
+def compat_svs() -> list[tuple[int, int, int]]:
+    """(compat, base, selector) for every CJK compatibility ideograph line, sorted by compat"""
+    rows = {}
+    for line in (SV_DATA / "StandardizedVariants.txt").read_text(encoding="utf-8").splitlines():
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        fields = [x.strip() for x in line.split(";")]
+        if not fields[1].startswith(SV_COMPAT_PREFIX):
+            continue
+        seq = [int(x, 16) for x in fields[0].split()]
+        if len(seq) != 2 or not 0xFE00 <= seq[1] <= 0xFE0F:
+            sys.exit(f"StandardizedVariants.txt: {line!r} is not one base and one selector FE00..FE0F")
+        compat = int(fields[1][len(SV_COMPAT_PREFIX):], 16)
+        if compat in rows:
+            sys.exit(f"StandardizedVariants.txt: {compat:04X} is listed twice")
+        rows[compat] = (seq[0], seq[1])
+    if not rows:
+        sys.exit("StandardizedVariants.txt: no CJK compatibility ideograph lines read")
+    return sorted((c, b, v) for c, (b, v) in rows.items())
+
+
 def generate() -> str:
     sums = checked_sums()
     ccc, canon, compat = unicode_data()
@@ -325,6 +352,28 @@ def generate() -> str:
     ir = ranges(incb)
     out += [f"    {', '.join(f'({a:#07x}, {b:#07x}, Incb::{INCB_VALUES[c]})' for a, b, c in ir[i:i + 3])},"
             for i in range(0, len(ir), 3)]
+    out += ["];", ""]
+
+    # CJK compatibility ideographs to their standardized variation sequences (Unicode §23.4)
+    sv_sums = checked_sums(SV_DATA, SV_FILES)
+    sv = compat_svs()
+    sv_id = hashlib.sha256(f"alice-text compat svs v1\nunicode {version}\n{sv_sums}".encode()).digest()
+    out += ["// CJK compatibility ideographs to standardized variation sequences, from data/ucd/" + version
+            + "/variants/ (SHA256SUMS there):"]
+    out += [f"//   {line}" for line in sv_sums.splitlines()]
+    out += [
+        "",
+        "/// SHA-256 of `alice-text compat svs v1\\nunicode <version>\\n` and the variants files' SHA256SUMS.",
+        "pub const COMPAT_SVS_SEMANTICS_ID: [u8; 32] = [",
+        "    " + ", ".join(f"{b:#04x}" for b in sv_id[:16]) + ",",
+        "    " + ", ".join(f"{b:#04x}" for b in sv_id[16:]) + ",",
+        "];",
+        "",
+        "/// (compatibility ideograph, base, variation selector), sorted by the compatibility ideograph.",
+        "pub static COMPAT_SVS: &[(u32, u32, u32)] = &[",
+    ]
+    out += [f"    {', '.join(f'({a:#07x}, {b:#07x}, {c:#07x})' for a, b, c in sv[i:i + 4])},"
+            for i in range(0, len(sv), 4)]
     out += ["];", ""]
     assert S_COUNT == 11172
     return "\n".join(out)

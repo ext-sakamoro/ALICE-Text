@@ -29,6 +29,7 @@ PINS = [
     (gen.DATA, "alice-text unicode v1", ROOT / "tests" / "unicode_conformance.rs"),
     (gen.WB_DATA, "alice-text word break v1", ROOT / "tests" / "word_break.rs"),
     (gen.GB_DATA, "alice-text grapheme break v1", ROOT / "tests" / "grapheme_break.rs"),
+    (gen.SV_DATA, "alice-text compat svs v1", ROOT / "tests" / "standardized_variants.rs"),
 ]
 
 
@@ -63,7 +64,7 @@ class Pins(unittest.TestCase):
                 self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), digest, name)
                 compared += 1
             self.assertEqual(id_of(directory, head), pinned_id(test_file), directory)
-        self.assertEqual(compared, 10)
+        self.assertEqual(compared, 11)
 
     def test_a_data_file_edited_with_its_list_gives_another_id_and_another_generated_file(self):
         current = (ROOT / "src" / "unicode_tables.rs").read_text(encoding="utf-8")
@@ -79,12 +80,13 @@ class Pins(unittest.TestCase):
                 # the list now matches the edited file, and the id moves off the literal the Rust test pins
                 self.assertNotEqual(id_of(target, head), pinned_id(test_file), directory)
                 # and the generator, reading the edited copy, writes another file than the checked-in one
-                saved = (gen.DATA, gen.WB_DATA, gen.GB_DATA)
-                gen.DATA, gen.WB_DATA, gen.GB_DATA = copy, copy / "word-break", copy / "grapheme-break"
+                saved = (gen.DATA, gen.WB_DATA, gen.GB_DATA, gen.SV_DATA)
+                gen.DATA, gen.WB_DATA, gen.GB_DATA, gen.SV_DATA = (
+                    copy, copy / "word-break", copy / "grapheme-break", copy / "variants")
                 try:
                     self.assertNotEqual(gen.generate(), current, directory)
                 finally:
-                    gen.DATA, gen.WB_DATA, gen.GB_DATA = saved
+                    gen.DATA, gen.WB_DATA, gen.GB_DATA, gen.SV_DATA = saved
 
 
 if __name__ == "__main__":
