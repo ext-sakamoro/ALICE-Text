@@ -7,6 +7,11 @@ use alice_text::{
     Op, QueryEngine, TunedCompressor,
 };
 use clap::{Parser, Subcommand};
+
+// the CLI's allocator: mimalloc with the `mimalloc` feature (on by default); the library sets none
+#[cfg(all(feature = "mimalloc", not(target_env = "msvc")))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use std::fs;
 use std::io::{self, Cursor, Read, Write};
 use std::path::PathBuf;
@@ -679,5 +684,17 @@ fn parse_filter(filter: &str) -> FilterResult<'_> {
             format!("Invalid filter format: {filter}. Use column=value, column>=value, etc.")
                 .into(),
         )
+    }
+}
+
+#[cfg(all(test, feature = "mimalloc", not(target_env = "msvc")))]
+mod allocator_tests {
+    #[test]
+    fn the_cli_allocates_from_mimalloc() {
+        let block = Box::new([7u8; 64]);
+        let ptr = std::ptr::from_ref(&*block).cast::<core::ffi::c_void>();
+        // SAFETY: the call only reads the address to look it up in mimalloc's heap regions
+        let owned = unsafe { libmimalloc_sys::mi_is_in_heap_region(ptr) };
+        assert!(owned, "a block the CLI allocated is not in mimalloc's heap");
     }
 }

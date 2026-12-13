@@ -84,6 +84,26 @@ jobs:
       - name: bincode absent from the dependency graph (the payloads use alice-serial's bincode1)
         run: bash scripts/no_bincode_in_graph.sh
 
+  unicode-only:
+    # the crate without its codec (`--no-default-features`): the Unicode layer alone, built for the web
+    # target, its graph the crate itself, its tests run, and no global allocator set by the library
+    name: Unicode layer without the codec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Graph without the codec is the crate alone (wasm32)
+        run: bash scripts/unicode_only_graph.sh
+      - name: Build without the codec for wasm32
+        run: cargo build --lib --no-default-features --target wasm32-unknown-unknown
+      - name: Clippy without the codec (all targets)
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - name: Test without the codec
+        run: cargo test --no-default-features
+
   # The declared `rust-version` compiled with exactly that toolchain. Bump
   # `rust-version` in Cargo.toml and the version below in the same commit.
   python:

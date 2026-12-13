@@ -5,6 +5,10 @@ All notable changes to ALICE-Text will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- feature `codec` (既定で有効): 圧縮器・query engine・対話表・law の型と、それらの依存 (zstd / lzma-rs / alice-zip / regex / serde / alice-serial / alice-ephemeris / memmap2 / rayon / clap 他) をこの feature の下に置く `default-features = false` の build は Unicode 層 (`unicode_norm` / `standardized_variants` / `grapheme_break` / `word_break` / `word_list`) だけになり、依存 0・C の build script 0 で wasm32 にも build できる
+- feature `mimalloc` (既定で有効): CLI (`alice-text`) の global allocator を mimalloc にする (msvc 以外) allocator の行は CLI の source にあり、library は feature に関わらず allocator を置かない 試験 `the_cli_allocates_from_mimalloc` が CLI の確保した block が mimalloc の heap にあることを確かめる
+- 試験 `tests/no_global_allocator.rs`: 試験 binary が自分の数える allocator を置き、library の allocation がそこを通ることを確かめる library が global allocator を置くと 2 つ目の `#[global_allocator]` で build できない
+- CI: `unicode-only` job `scripts/unicode_only_graph.sh` (`--no-default-features` の wasm32 の依存 graph が alice-text 自身だけ、0 package は失敗)、wasm32 の build、`--no-default-features` の clippy と test
 - 試験 `scripts/test_python_bindings.py`: `python` 拡張を実行中の python 用に debug で build して import し、両 mode の往復 (ASCII の log、複数行、日本語、絵文字、空)、mode ごとの container の bytes、繰り返しの log の圧縮、未知の mode と壊れた入力の拒否を確かめる 7 本 (試験 0 本は失敗) pyclass に `align_of <= 16` の compile 時 assert
 - CI: `python` job (runner の python3 で上の試験) これまで Python の拡張は CI で import されていなかった
 - `tests/fixtures/bincode1/`: 全ての v3 列を埋める log について、v2 の payload・v3 の各列・対話表・map を key の順にした多言語表の byte と、保存した v2 / v3 / 対話 / 多言語の file を bincode 1.3.3 で書いたもの (`SHA256SUMS` 付き) 今書く byte がこれと同じこと、これらの file が読めること、同じ入力を同じ process で 8 回・別の process で書いても同じ byte になることを試験で固定する
@@ -27,6 +31,9 @@ All notable changes to ALICE-Text will be documented in this file.
 - `README_JP.md` (renamed from `README_ja.md`)
 
 ### Changed
+- library が mimalloc を global allocator として常に置くのをやめた link した program の allocator は program が決める (これまでは alice-text を link した全ての program が mimalloc で動いていた) CLI は `mimalloc` feature で従来どおり mimalloc を使う mimalloc が要る他の binary は自分の source に `#[global_allocator]` を置く
+- 圧縮の API を `codec` の下に移した `default-features = false` で取り込んでいる crate は `features = ["codec"]` を足す
+- 圧縮の試験 5 本・例 2 本・CLI (`alice-text`)・bench は `codec` を要求する
 - CI: Test job の `cargo test` 2 step を `scripts/tests_ran_evidence.py` で包み、走った試験を step ごとの JSON (artifact `tests-ran-*`) に残す wrapper は cargo の exit code をそのまま返し、native の test binary は `--list` の件数と ran + ignored + filtered out を突き合わせる (ALICE-Law から写した共有 file 3 つ)
 - `format_date_from_days` は `Option<String>` を返す (暦の届かない日数で `expect` しない、payload から読み戻す値なので仮定しない) 日付の列の読み出しはその日数で `None`
 - 依存: chrono を外し、日時の読み書き (`TimestampColumn` の timestamp、日付の列の epoch 日、時刻の列の日の ms、query の timestamp) を crate 内の `time_text` (受ける形の pattern を読む) と alice-ephemeris の暦 (日付の検査と epoch 日の変換) にした (chrono は保守が終わり安全な版が無い、RUSTSEC-2026-0543) 保存する payload は変わらない: chrono の実装から取った 6610 行の golden (`tests/fixtures/time_text/golden.tsv`、受ける形とその端) と 1 行ずつ同じ

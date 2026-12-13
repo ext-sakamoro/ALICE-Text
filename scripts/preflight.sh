@@ -6,7 +6,7 @@
 # Run `--quick` before every push.
 #
 # usage: scripts/preflight.sh [--quick]   (--quick skips the test / bench suites)
-# generator rev edb1000218dfdd0f50ea8af5b3fecaed87e5e964
+# generator rev 9027f284f8a48e36922817884f582c05fb2a6321
 set -euo pipefail
 [ -z "${ALICE_PREFLIGHT_RUNNING:-}" ] || { echo "preflight: already running in this process tree (pid ${ALICE_PREFLIGHT_RUNNING}): a step runs this file again" >&2; exit 1; }
 export ALICE_PREFLIGHT_RUNNING=$$
@@ -116,6 +116,11 @@ heavy_slot_holders() {
   done < <(heavy_slot_live "$d")
   printf '%s\n' "${out:-nobody}"
 }
+# closes the lock descriptions heavy_slot_acquire opened on fd 20 + k for the $1 slots
+heavy_slot_close_lock_fds() {
+  local k
+  for k in $(seq 0 $(($1 - 1))); do eval "exec $((20 + k))>&-"; done
+}
 heavy_slot_acquire() {
   local label=$1 tool=$2 class=${3:-${ALICE_HEAVY_SLOT_CLASS:-work}} pool=${4:-heavy} d n k f line err \
     limit="${ALICE_HEAVY_SLOT_TIMEOUT:-}" stall="${ALICE_HEAVY_SLOT_STALL_SECS:-10800}" age="${ALICE_HEAVY_SLOT_AGE_SECS:-9000}" queue=queue lock=lock. \
@@ -169,9 +174,18 @@ heavy_slot_acquire() {
       return 1
     fi
   done
+  # the lock of slot k is taken on a description this shell opens (fd 20 + k) and the keeper inherits: the held slot's
+  # description then stays with this shell (fd 9, light fd 5) and passes to the command, so the slot is held while any
+  # process of the take lives, a command left running by a take killed with -9 included (2026-12-03: a
+  # killed take freed its slot while its command, in a process group of its own, ran beside the next holder).
+  # heavy_slot_release unlocks it at the take's own end, so a helper left running by a finished take holds nothing
+  for k in $(seq 0 $((n - 1))); do
+    eval "exec $((20 + k))>>\"\$d/\$lock\$k\""
+  done
   # (the keeper closes fd 7, the GPU lane's lock, before it starts: `<(exec 7>&-; exec …)`, since bash 3.2 leaves the
-  # descriptor open for `<(exec perl … 7>&-)`, measured 2026-11-25)
-  exec 8< <(exec 7>&-; exec perl -MFcntl=:flock -MTime::HiRes=time,sleep -e '
+  # descriptor open for `<(exec perl … 7>&-)`, measured 2026-11-25; and fd 9 / 5, a held slot's lock: every helper
+  # closes them, only the command keeps them)
+  exec 8< <(exec 7>&- 9>&- 5>&-; exec perl -MFcntl=:flock -MTime::HiRes=time,sleep -e '
     my ($dir, $n, $limit, $stall, $class, $age, $qname, $lock, $title, $label, $rkey, $hold, $dscript, $dkey, $pool, $infop) = @ARGV;
     my $orig = $class;  # (a promoted work waiter ranks as land but is still a work take for the one-work rule)
     # disk (disk_reserve.py admit): the head of the queue takes a slot only when the disk can hold its build next to
@@ -226,7 +240,13 @@ heavy_slot_acquire() {
     };
     my $me = $name->();
     my $ticket = "$q/$me";
-    open(my $tf, ">", $ticket) or do { print "error $!\n"; exit 2 }; print $tf ($label // ""), "\n"; close $tf;
+    # line 2: the start of this keeper as ps gives it (LC_ALL=C lstart, spaces made "_", as heavy_slot_proc_start and
+    # job_records.py write it): the sweep of another keeper keeps a ticket while a process of that pid with that start
+    # lives, whatever the time of the file says (2026-12-05)
+    my $pstart = sub { my $p = shift; my $s = `LC_ALL=C ps -o lstart= -p $p 2>/dev/null`; $s =~ s/^\s+|\s+$//g; $s =~ s/\s+/_/g; $s };
+    my $mystart = $pstart->($$);
+    my $write_ticket = sub { my $f = shift; open(my $tf, ">", $f) or return 0; print $tf ($label // ""), "\n$mystart\n"; close $tf; 1 };
+    $write_ticket->($ticket) or do { print "error $!\n"; exit 2 };
     # the commit this take is for, beside the ticket: `.meta-<pid>` (JSON: label, pid, start, top = the checkout, sha;
     # `end` written when the keeper exits). scripts/land_reserve.py reads it: a waiting or running take keeps the
     # landing reservation of its holder alive (2026-11-24: a reservation sized for a 2 h CI expired while its local receipt
@@ -260,6 +280,14 @@ heavy_slot_acquire() {
     # time into a new ticket. A ticket gone meanwhile, or a start ps cannot give, falls back to the pid alone
     my $keeper = sub {
       my ($p, $t) = @_;
+      # a ticket that names the start of its keeper (line 2): the keeper is the process of that pid with that start, alive
+      # now; an old-looking file time does not matter (the ticket of a live waiter was swept, 12-04 census). A start ps
+      # cannot give falls back to the pid alone
+      if (open(my $kf, "<", "$q/$t")) {
+        my @kl = <$kf>; close $kf; chomp @kl;
+        if (defined $kl[1] && $kl[1] ne "") { my $now = $pstart->($p); return $now eq "" || $now eq $kl[1] }
+      }
+      # (a ticket from a copy of this block before line 2: the file time against the start, as before)
       my $stamp = (stat("$q/$t"))[9];
       return 1 unless defined $stamp;
       my $et = `ps -o etime= -p $p 2>/dev/null`; $et =~ s/\s+//g;
@@ -298,12 +326,18 @@ heavy_slot_acquire() {
     # heavy_slot_release ends a holding keeper with TERM: exit so that END runs (the meta gets its end; a waiting
     # keeper sent TERM also clears its ticket now instead of leaving it to the sweep)
     $SIG{TERM} = sub { exit 0 };
-    for my $k (0 .. $n - 1) { open($fh[$k], ">>", "$dir/$lock$k") or do { print "error $!\n"; exit 2 } }
+    # (the descriptions the shell opened on fd 20 + k: a lock taken here is held by the shell too, see above)
+    for my $k (0 .. $n - 1) { open($fh[$k], ">>&=", 20 + $k) or do { print "error $!\n"; exit 2 } }
     print "pid $$\n";
     my $start = time; my $note = 0; my $best; my $moved = time;
     while (1) {
       my $want = $name->();
       if ($want ne $me && rename($ticket, "$q/$want")) { $clear->(); unlink $wmark->(); $me = $want; $ticket = "$q/$me" }
+      # a ticket taken away while its keeper lives (a sweep by another keeper misread this keeper as gone, or listed it
+      # in the middle of a rename) is written back under the same name, so the waiter keeps its place; without it
+      # the waiter had no place, never marked or asked, and waited until its stall limit (2026-12-05, the
+      # 12-04 census red where three work waiters never all marked)
+      $write_ticket->($ticket) if !-e $ticket;
       opendir(my $dh, $q) or do { print "error $!\n"; exit 2 };
       my @live;
       my @names = readdir $dh;
@@ -385,11 +419,19 @@ heavy_slot_acquire() {
       "held "*)
         exec 8<&-
         HEAVY_SLOT_INDEX=${line#held }
+        if [ "$pool" = light ]; then eval "exec 5>&$((20 + HEAVY_SLOT_INDEX))"; else eval "exec 9>&$((20 + HEAVY_SLOT_INDEX))"; fi
+        heavy_slot_close_lock_fds "$n"
         HEAVY_SLOT_INFO="$d/$info$HEAVY_SLOT_INDEX"
         printf '%s\n%s\n%s\n%s\n%s\n' "$$" "$(date +%s)" "$label" "$tool" "$class" > "$HEAVY_SLOT_INFO"
+        declare -F heavy_slot_job_record >/dev/null && heavy_slot_job_record "$label"
         # the take's reservation, kept by a tracker that samples its target dirs and records the peak when it ends
         if [ -n "$dscript" ]; then
-          nohup python3 "$dscript" track "$d" "$dkey" "$$" ${HEAVY_SLOT_DISK_ROOTS:-$PWD} </dev/null >/dev/null 2>&1 7>&- &
+          nohup python3 "$dscript" track "$d" "$dkey" "$$" ${HEAVY_SLOT_DISK_ROOTS:-$PWD} </dev/null >/dev/null 2>&1 7>&- 9>&- 5>&- &
+          # the phase check-in of a preflight's step() (disk_reserve.py § Phase reservation): the take's slot dir, key
+          # and pid, and the script its step() calls; a key not in disk_phase_keys.txt returns at once
+          ALICE_DISK_CHECKIN_DIR=$d ALICE_DISK_CHECKIN_KEY=$dkey ALICE_DISK_CHECKIN_PID=$$
+          ALICE_PREFLIGHT_CHECKIN="$(dirname "$dscript")/disk_checkin.sh"
+          export ALICE_DISK_CHECKIN_DIR ALICE_DISK_CHECKIN_KEY ALICE_DISK_CHECKIN_PID ALICE_PREFLIGHT_CHECKIN
         fi
         if [ "$pool" = light ]; then
           ALICE_HEAVY_SLOT_LIGHT_HELD=$$
@@ -402,24 +444,28 @@ heavy_slot_acquire() {
         ;;
       timeout)
         exec 8<&-
+        heavy_slot_close_lock_fds "$n"
         HEAVY_SLOT_WAIT_END=timeout
         echo "heavy slot: waited ${limit}s for $(heavy_slot_holders "$d"); giving up (ALICE_HEAVY_SLOT_TIMEOUT=$limit)" >&2
         return 1
         ;;
       stalled)
         exec 8<&-
+        heavy_slot_close_lock_fds "$n"
         HEAVY_SLOT_WAIT_END=stalled
         echo "heavy slot: no place gained for ${stall}s behind $(heavy_slot_holders "$d"); giving up (ALICE_HEAVY_SLOT_STALL_SECS=$stall)" >&2
         return 1
         ;;
       "error "*)
         exec 8<&-
+        heavy_slot_close_lock_fds "$n"
         echo "heavy slot: cannot open $d/lock: ${line#error }" >&2
         return 1
         ;;
     esac
   done
   exec 8<&-
+  heavy_slot_close_lock_fds "$n"
   echo "heavy slot: the lock keeper stopped (is perl on PATH?)" >&2
   return 1
 }
@@ -434,8 +480,18 @@ heavy_slot_release() {
     if [ "$(sed -n 1p "$f" 2>/dev/null)" = "$$" ]; then
       rm -f "$f"
     fi
+    declare -F heavy_slot_job_unrecord >/dev/null && heavy_slot_job_unrecord
     kill "$HEAVY_SLOT_KEEPER" 2>/dev/null || true
     HEAVY_SLOT_KEEPER=
+    # the slot's lock is on the description this shell and its command share (fd 9, light fd 5): unlock it, so a
+    # helper the take left running does not keep the slot, then close it
+    local fd=9
+    [ "${ALICE_HEAVY_SLOT_LIGHT_HELD:-}" = "$$" ] && fd=5
+    # (two statements: a `my` declared in a statement is not visible later in that same statement, so `open(my $f, …)
+    # and flock($f, …)` unlocked an undefined handle and silently did nothing, measured 2026-12-03)
+    perl -MFcntl=:flock -e 'my $f; open($f, ">>&=", $ARGV[0]) or exit 1; flock($f, LOCK_UN) or exit 1' "$fd" 2>/dev/null ||
+      echo "heavy slot: could not unlock slot ${HEAVY_SLOT_INDEX:-?} on fd $fd (a process this take left may keep it)" >&2
+    eval "exec $fd>&-"
   fi
 }
 # takes: one line per take in $ALICE_HEAVY_SLOT_DIR/takes.tsv (UTC time, lane, label, repository, seconds waited,
@@ -591,6 +647,21 @@ heavy_slot_tree_mib() {
   heavy_slot_tree_in "$1" "${2:-}" | awk '{ s += $2 } END { printf "%d", s / 1024 }'
 }
 # whether $1 runs (a zombie has ended: a watcher started by the process it watches outlives it until reaped)
+# the cap kill names the process it charges (12-09: a run died at the 8 GiB cap with only
+# `exceeded by 8148 .../Python`, and no line said which test suite that python was): one line with the
+# largest process's own MiB and its whole command line, read before the kill (after it the process is gone), and the
+# short name where ps cannot give the command line
+# (a long one keeps its first and last 200 characters: a runner's suite name is often its last argument)
+heavy_slot_cmdline() {
+  ps -ww -o command= -p "$1" 2>/dev/null |
+    awk 'NR == 1 { if (length($0) > 400) print substr($0, 1, 200) " ... " substr($0, length($0) - 199); else print }'
+}
+heavy_slot_name_top() {
+  local top=$1 cmd
+  cmd=$(heavy_slot_cmdline "${top%% *}") || cmd=""
+  [ -n "$cmd" ] || cmd=$(printf '%s\n' "$top" | cut -d" " -f3-)
+  echo "[heavy-slot] the largest process: pid ${top%% *}, $(printf '%s\n' "$top" | awk '{ printf "%d", $2 / 1024 }') MiB: $cmd" >&2
+}
 heavy_slot_alive() {
   local st
   st=$(ps -o stat= -p "$1" 2>/dev/null) || return 1
@@ -627,10 +698,12 @@ heavy_slot_watch() {
       if [ "$sum" -gt "$peak" ]; then peak=$sum; heavy_slot_note_peak "$peak"; fi
       if [ "$sum" -gt "$cap" ]; then
         top=$(printf '%s\n' "$tree" | sort -k2,2nr | head -1)
+        named=$(heavy_slot_name_top "$top" 2>&1)
         heavy_slot_record_kill "$tree" rss-cap
         # shellcheck disable=SC2046 # one pid per word
         kill -9 $(printf '%s\n' "$tree" | cut -d" " -f1) 2>/dev/null || true
         echo "[heavy-slot] RSS cap $(awk -v c="$cap" 'BEGIN { printf "%g", c / 1024 }')GiB exceeded by ${top%% *} $(printf '%s\n' "$top" | cut -d" " -f3-) (tree $sum MiB, physical footprint)" >&2
+        echo "$named" >&2
         return 137
       fi
       # every held slot's tree (by its holder), the total, the holder of the largest, and the largest of the
@@ -655,10 +728,12 @@ heavy_slot_watch() {
         fi
         if [ -n "$victim" ]; then
           top=$(printf '%s\n' "$victim" | sort -k2,2nr | head -1)
+          named=$(heavy_slot_name_top "$top" 2>&1)
           heavy_slot_record_kill "$victim" rss-total-cap
           # shellcheck disable=SC2046 # one pid per word
           kill -9 $(printf '%s\n' "$victim" | cut -d" " -f1) 2>/dev/null || true
           echo "[heavy-slot] RSS total cap $(awk -v c="$total_cap" 'BEGIN { printf "%g", c / 1024 }')GiB exceeded ($total MiB in $slots slots), killed the largest tree ${top%% *} $(printf '%s\n' "$top" | cut -d" " -f3-) ($largest_sum MiB)" >&2
+          echo "$named" >&2
           [ "$largest" = "${ALICE_HEAVY_SLOT_HELD:-}" ] && return 137
         fi
       fi
@@ -675,7 +750,7 @@ heavy_slot_watch() {
 # no caller can point the guard at a list of its own), written only by heavy_slot_loop_register for the calling
 # shell's own pid. The guard drops a registered loop and its descendants from the tree while the pid's start time
 # still matches (a reused pid does not inherit the entry; a stale entry is removed), and never the tree's root or
-# one of its ancestors (dd 11-30). What it allows (07a, accepted): a process inside a guarded tree that sources this
+# one of its ancestors. What it allows: a process inside a guarded tree that sources this
 # file and calls heavy_slot_loop_register takes itself and its descendants out of the CPU count (never the root or
 # an ancestor of it); the wall ceiling still bounds that tree.
 # a process's start time as one word (ps lstart): with the pid it names one process, a pid that was reused does not
@@ -826,6 +901,26 @@ step "ci.yml / clippy: bincode absent from the dependency graph (the payloads us
 (
   gh_step ci.yml.clippy
 ( export CARGO_TERM_COLOR="always"; bash scripts/no_bincode_in_graph.sh )
+)
+
+step "ci.yml / unicode-only: Graph without the codec is the crate alone (wasm32)"
+(
+  gh_step ci.yml.unicode-only
+( export CARGO_TERM_COLOR="always"; bash scripts/unicode_only_graph.sh )
+)
+
+step "ci.yml / unicode-only: Build without the codec for wasm32"
+(
+  gh_step ci.yml.unicode-only
+grep -q '^wasm32-unknown-unknown$' <<<"$(rustup target list --installed)" || rustup target add wasm32-unknown-unknown
+( export CARGO_TERM_COLOR="always"; cargo build --lib --no-default-features --target wasm32-unknown-unknown )
+)
+
+step "ci.yml / unicode-only: Clippy without the codec (all targets)"
+(
+  gh_step ci.yml.unicode-only
+relint
+( export CARGO_TERM_COLOR="always"; cargo clippy --all-targets --no-default-features -- -D warnings )
 )
 
 step "ci.yml / python: Python binding tests"
@@ -998,6 +1093,12 @@ step "ci.yml / test: Test (unit + doc, ffi)"
   py=$(command -v python3 || command -v python)
   "$py" scripts/tests_ran_evidence.py --step "ffi-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features ffi
 )
+)
+
+step "ci.yml / unicode-only: Test without the codec"
+(
+  gh_step ci.yml.unicode-only
+( export CARGO_TERM_COLOR="always"; cargo test --no-default-features )
 )
 
 step "security-audit.yml / audit: Run cargo audit"

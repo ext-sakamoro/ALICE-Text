@@ -59,33 +59,42 @@
     clippy::too_many_lines
 )]
 
-// --- Global Allocator: mimalloc (Microsoft's high-performance allocator) ---
-#[cfg(not(target_env = "msvc"))]
-use mimalloc::MiMalloc;
+// The library sets no global allocator: the program that links it chooses one (the CLI in src/bin
+// sets mimalloc with the `mimalloc` feature).
 
-#[cfg(not(target_env = "msvc"))]
-#[global_allocator]
-static GLOBAL: MiMalloc = MiMalloc;
-
+#[cfg(feature = "codec")]
 pub mod arithmetic_coder;
+#[cfg(feature = "codec")]
 mod bounded_decode;
+#[cfg(feature = "codec")]
 pub use bounded_decode::V3_FILE_LIMIT;
+#[cfg(feature = "codec")]
 pub mod entropy_estimator;
+#[cfg(feature = "codec")]
 pub mod exception_decoder;
+#[cfg(feature = "codec")]
 pub mod exception_encoder;
+#[cfg(feature = "codec")]
 pub mod pattern_learner;
 
 // Tuned (optimized) modules
+#[cfg(feature = "codec")]
 pub mod columnar_encoder;
+#[cfg(feature = "codec")]
 mod time_text;
+#[cfg(feature = "codec")]
 pub mod tuned_compressor;
+#[cfg(feature = "codec")]
 pub mod tuned_pattern_learner;
 
 // Format v3 and Query Engine
+#[cfg(feature = "codec")]
 pub mod format_v3;
+#[cfg(feature = "codec")]
 pub mod query_engine;
 
 // Game dialogue compression and localization
+#[cfg(feature = "codec")]
 pub mod dialogue;
 
 // Unicode normalization
@@ -99,37 +108,49 @@ pub mod word_break;
 pub mod word_list;
 
 // Line-skeleton predictor kept as a law (exception rate as its residual)
+#[cfg(feature = "codec")]
 pub mod law;
+#[cfg(feature = "codec")]
 mod wire;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "codec"))]
 mod bincode1_fixtures;
-#[cfg(test)]
+#[cfg(all(test, feature = "codec"))]
 mod time_text_golden;
 
+#[cfg(feature = "codec")]
 pub use arithmetic_coder::{ArithmeticDecoder, ArithmeticEncoder};
+#[cfg(feature = "codec")]
 pub use entropy_estimator::{EntropyEstimate, EntropyEstimator};
+#[cfg(feature = "codec")]
 pub use exception_decoder::ExceptionDecoder;
+#[cfg(feature = "codec")]
 pub use exception_encoder::{EncodedText, EncodingMode, ExceptionEncoder, ExceptionHeader};
+#[cfg(feature = "codec")]
 pub use pattern_learner::{
     LearnedPattern, PatternDatabase, PatternLearner, PatternMatch, PatternType,
 };
 
 // Tuned (optimized) exports
+#[cfg(feature = "codec")]
 pub use columnar_encoder::{ColumnarEncoder, ColumnarPayload, LogLevel, TimestampColumn};
+#[cfg(feature = "codec")]
 pub use tuned_compressor::{
     compress_tuned, decompress_tuned, CompressionMode, TunedCompressor, TunedHeader, TunedStats,
     TUNED_VERSION,
 };
+#[cfg(feature = "codec")]
 pub use tuned_pattern_learner::{
     OwnedMatch, PatternType as TunedPatternType, TunedMatch, TunedPatternLearner,
 };
 
 // Format v3 and Query Engine exports
+#[cfg(feature = "codec")]
 pub use format_v3::{
     ColumnEntry, ColumnType, CompressionLevel, FormatV3Header, FormatV3Metadata, FormatV3Writer,
     PartialPayload, FORMAT_V3_VERSION,
 };
+#[cfg(feature = "codec")]
 pub use query_engine::{
     compress_v3, decompress_v3, decompress_v3_with_limit, BufferSource, ColumnStats, FileStats,
     MmapSource, Op, QueryBuilder, QueryEngine, QueryResult, QueryRow, QuerySource,
@@ -140,25 +161,32 @@ pub use unicode_norm::{
     is_ascii_only, is_combining, is_normalized, strip_accents, to_nfc, to_nfd, NormForm,
 };
 
+#[cfg(feature = "codec")]
 pub use dialogue::{
     DeltaTable, DialogueCompressionMode, DialogueCompressor, DialogueEntry, DialogueTable,
     LocaleId, LocalizationTable, RubyAnnotation, SpeakerDictionary,
 };
 
+#[cfg(feature = "codec")]
 use std::io::{Read, Write};
+#[cfg(feature = "codec")]
 use thiserror::Error;
 
 /// ALICE-Text magic bytes
+#[cfg(feature = "codec")]
 pub const ALICE_TEXT_MAGIC: &[u8; 8] = b"ALICETXT";
 
 /// ALICE-Text version
+#[cfg(feature = "codec")]
 pub const ALICE_TEXT_VERSION: (u8, u8) = (1, 0);
 
 /// ALICE-Text fingerprint
+#[cfg(feature = "codec")]
 pub const ALICE_TEXT_FINGERPRINT: &str = "ALICE-TXT-v1.0";
 
 /// Error types for ALICE-Text operations
 #[derive(Error, Debug)]
+#[cfg(feature = "codec")]
 pub enum ALICETextError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
@@ -182,10 +210,12 @@ pub enum ALICETextError {
     JsonError(#[from] serde_json::Error),
 }
 
+#[cfg(feature = "codec")]
 pub type Result<T> = std::result::Result<T, ALICETextError>;
 
 /// Compression statistics
 #[derive(Debug, Clone)]
+#[cfg(feature = "codec")]
 pub struct CompressionStats {
     pub original_size: usize,
     pub compressed_size: usize,
@@ -194,6 +224,7 @@ pub struct CompressionStats {
     pub pattern_count: usize,
 }
 
+#[cfg(feature = "codec")]
 impl CompressionStats {
     /// Compression ratio (lower is better)
     #[must_use]
@@ -221,6 +252,7 @@ impl CompressionStats {
 }
 
 /// Main ALICE-Text compressor (v2: uses `TunedCompressor` with Zstd + Columnar encoding)
+#[cfg(feature = "codec")]
 pub struct ALICEText {
     mode: EncodingMode,
     tuned: TunedCompressor,
@@ -228,6 +260,7 @@ pub struct ALICEText {
     last_stats: Option<CompressionStats>,
 }
 
+#[cfg(feature = "codec")]
 impl ALICEText {
     /// Create a new ALICE-Text instance
     #[must_use]
@@ -338,6 +371,7 @@ impl ALICEText {
     }
 }
 
+#[cfg(feature = "codec")]
 impl Default for ALICEText {
     fn default() -> Self {
         Self::new(EncodingMode::Pattern)
@@ -349,6 +383,7 @@ impl Default for ALICEText {
 /// # Errors
 ///
 /// Returns an error if the underlying compression fails.
+#[cfg(feature = "codec")]
 pub fn compress(text: &str, mode: EncodingMode) -> Result<Vec<u8>> {
     let mut alice = ALICEText::new(mode);
     alice.compress(text)
@@ -359,6 +394,7 @@ pub fn compress(text: &str, mode: EncodingMode) -> Result<Vec<u8>> {
 /// # Errors
 ///
 /// Returns an error if the data is invalid or decompression fails.
+#[cfg(feature = "codec")]
 pub fn decompress(data: &[u8]) -> Result<String> {
     let alice = ALICEText::default();
     alice.decompress(data)
@@ -427,7 +463,7 @@ mod python_bindings {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "codec"))]
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::*;

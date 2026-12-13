@@ -18,41 +18,41 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # --- Core Performance ---
-# Microsoft製の爆速アロケータ。圧縮・解凍の速度安定に効く
-mimalloc = { version = "0.1", default-features = false }
+# the global allocator of the CLI (feature `mimalloc`); the library never sets one
+mimalloc = { version = "0.1", default-features = false, optional = true }
 
 # --- Serialization ---
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1.0", optional = true }
 # the bincode 1 layout of the stored payloads, without the bincode crate (src/wire.rs)
-alice-serial = { git = "https://github.com/ext-sakamoro/ALICE-Serial", branch = "main", version = "0.2", default-features = false, features = ["serde"] }
+alice-serial = { git = "https://github.com/ext-sakamoro/ALICE-Serial", branch = "main", version = "0.2", default-features = false, features = ["serde"], optional = true }
 
 # --- Compression ---
-lzma-rs = "0.3"  # Legacy, kept for compatibility
-zstd = { version = "0.14.3", features = ["thin"] }  # thin機能でバイナリサイズ削減
+lzma-rs = { version = "0.3", optional = true }  # Legacy, kept for compatibility
+zstd = { version = "0.14.3", features = ["thin"], optional = true }  # thin機能でバイナリサイズ削減
 
 # --- Law types (Provenance / IngestPolicy / LawError) ---
 # git + branch main: every ALICE repo takes alice-zip by this same source string, so one build links one
 # alice-zip (a path in one repo and git in another would be two packages); the lock records the commit
-alice-zip = { git = "https://github.com/ext-sakamoro/ALICE-Zip", branch = "main", version = "0.12", default-features = false, features = ["lzma"] }
+alice-zip = { git = "https://github.com/ext-sakamoro/ALICE-Zip", branch = "main", version = "0.12", default-features = false, features = ["lzma"], optional = true }
 
 # --- Regex ---
-regex = "1.10"
+regex = { version = "1.10", optional = true }
 
 # --- Date/Time ---
 # dates and times of the columnar encoder and the query engine: the calendar of alice-ephemeris
-alice-ephemeris = { git = "https://github.com/ext-sakamoro/ALICE-Ephemeris", branch = "main", version = "0.1", default-features = false }
+alice-ephemeris = { git = "https://github.com/ext-sakamoro/ALICE-Ephemeris", branch = "main", version = "0.1", default-features = false, optional = true }
 
 # --- Utilities ---
-thiserror = "1.0"
-smallvec = { version = "1.13", features = ["union", "const_generics"] }
+thiserror = { version = "1.0", optional = true }
+smallvec = { version = "1.13", features = ["union", "const_generics"], optional = true }
 
 # --- Query Engine Optimization ---
-memmap2 = "0.9"    # Zero-copy memory mapping
-rayon = "1.10"     # Parallel processing
+memmap2 = { version = "0.9", optional = true }    # Zero-copy memory mapping
+rayon = { version = "1.10", optional = true }     # Parallel processing
 
 # --- CLI ---
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive"], optional = true }
 
 # --- Python ---
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py39"], optional = true }
@@ -63,17 +63,70 @@ alice-ml = { git = "https://github.com/ext-sakamoro/ALICE-ML", branch = "main", 
 [[bin]]
 name = "alice-text"
 path = "src/bin/alice_text.rs"
+required-features = ["codec"]
+
+# the tests and examples of the codec; the Unicode ones build without it
+[[test]]
+name = "expansion_limits"
+required-features = ["codec"]
+
+[[test]]
+name = "mode_routing"
+required-features = ["codec"]
+
+[[test]]
+name = "roundtrip_notation"
+required-features = ["codec"]
+
+[[test]]
+name = "untrusted_sizes"
+required-features = ["codec"]
+
+[[test]]
+name = "v1_expansion_limits"
+required-features = ["codec"]
+
+[[example]]
+name = "compression_test"
+required-features = ["codec"]
+
+[[example]]
+name = "text_law"
+required-features = ["codec"]
 
 [dev-dependencies]
+# the CLI's test asks mimalloc whether a block is its own (`mi_is_in_heap_region`, an extended call)
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 sha2 = "0.10"
 criterion = "0.5"
 tempfile = "3.10"
 
 [features]
-default = []
-ffi = []                  # C/C++/C# FFI bindings
-python = ["pyo3"]
-ml = ["dep:alice-ml"]  # ALICE-ML ternary inference for text prediction
+default = ["codec", "mimalloc"]
+# the compressors, the query engine, the dialogue tables and the law types; without it the crate is the
+# Unicode text layer only (normalization, compatibility variants, grapheme / word breaks, word lists),
+# which has no dependencies and builds for every target, wasm32 included
+codec = [
+    "dep:serde",
+    "dep:serde_json",
+    "dep:alice-serial",
+    "dep:lzma-rs",
+    "dep:zstd",
+    "dep:alice-zip",
+    "dep:regex",
+    "dep:alice-ephemeris",
+    "dep:thiserror",
+    "dep:smallvec",
+    "dep:memmap2",
+    "dep:rayon",
+    "dep:clap",
+]
+# the CLI (src/bin) runs on mimalloc (not on msvc); the library itself never sets a global allocator, so a
+# program that links it keeps its own whatever this feature says
+mimalloc = ["dep:mimalloc"]
+ffi = ["codec"]                  # C/C++/C# FFI bindings
+python = ["codec", "pyo3"]
+ml = ["codec", "dep:alice-ml"]  # ALICE-ML ternary inference for text prediction
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -82,6 +135,7 @@ nursery = { level = "warn", priority = -1 }
 [[bench]]
 name = "compression_benchmark"
 harness = false
+required-features = ["codec"]
 
 # --- Ultimate Release Profile ---
 [profile.release]
