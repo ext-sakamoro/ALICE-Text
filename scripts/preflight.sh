@@ -1099,7 +1099,7 @@ step "ci.yml / test: Test (unit + doc, ffi)"
 step "ci.yml / unicode-only: Test without the codec"
 (
   gh_step ci.yml.unicode-only
-( export CARGO_TERM_COLOR="always"; cargo test --no-default-features )
+( export CARGO_TERM_COLOR="always"; cargo test --no-default-features --lib --tests )
 )
 
 step "security-audit.yml / audit: Run cargo audit"

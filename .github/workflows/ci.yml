@@ -103,8 +103,9 @@ jobs:
         run: cargo build --lib --no-default-features --target wasm32-unknown-unknown
       - name: Clippy without the codec (all targets)
         run: cargo clippy --all-targets --no-default-features -- -D warnings
+      # library and integration tests; the crate's doctests show the codec and run in the default Test job
       - name: Test without the codec
-        run: cargo test --no-default-features
+        run: cargo test --no-default-features --lib --tests
 
   # The declared `rust-version` compiled with exactly that toolchain. Bump
   # `rust-version` in Cargo.toml and the version below in the same commit.
