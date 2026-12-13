@@ -92,8 +92,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      # the wasm32 standard library for the toolchain rust-toolchain.toml pins (the action installs it for stable,
+      # which this repository does not build with)
+      - name: wasm32 target for the pinned toolchain
+        run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Graph without the codec is the crate alone (wasm32)
         run: bash scripts/unicode_only_graph.sh

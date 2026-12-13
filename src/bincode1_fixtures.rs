@@ -135,7 +135,7 @@ fn read(name: &str) -> Vec<u8> {
     std::fs::read(dir().join(name)).unwrap_or_else(|e| panic!("fixture {name}: {e}"))
 }
 
-fn compressor() -> DialogueCompressor {
+const fn compressor() -> DialogueCompressor {
     DialogueCompressor::new(DialogueCompressionMode::Balanced)
 }
 

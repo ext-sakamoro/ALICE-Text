@@ -821,6 +821,7 @@ need() { command -v "$1" >/dev/null 2>&1 || { echo "missing tool: $1 ($2)" >&2; 
 has_toolchain() { grep -q "^$1" <<<"$(rustup toolchain list)"; }
 
 # Steps CI runs that this file cannot reproduce locally (they can only fail remotely):
+#   - ci.yml:unicode-only:wasm32 target for the pinned toolchain (no cargo / grep)
 #   - ci.yml:unicode: uses actions/setup-python@v6 (an action this file cannot run)
 #   - ci.yml:docs-lint: uses actions/setup-python@v6 (an action this file cannot run)
 #   - security-audit.yml:changes:decide (reads AFTER, BEFORE, CREATED, EVENT, FORCED, PR_BASE, PR_HEAD, a value only the runner has)
@@ -1116,6 +1117,7 @@ leg_not_run() {
     *) not_run "$1 [runs-on=$2] (an OS leg this host does not run)" ;;
   esac
 }
+not_run 'ci.yml:unicode-only:wasm32 target for the pinned toolchain (no cargo / grep)'
 not_run 'ci.yml:unicode: uses actions/setup-python@v6 (an action this file cannot run)'
 not_run 'ci.yml:docs-lint: uses actions/setup-python@v6 (an action this file cannot run)'
 not_run 'fuzz.yml:fuzz:Run fuzz target (time-boxed) [target=fuzz_decompress] (runner-only (open-ended or unprovable-bounded fuzz run))'
