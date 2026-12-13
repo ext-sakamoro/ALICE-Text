@@ -113,9 +113,11 @@ pub mod law;
 #[cfg(feature = "codec")]
 mod wire;
 
-#[cfg(all(test, feature = "codec"))]
+#[cfg(test)]
+#[cfg(feature = "codec")]
 mod bincode1_fixtures;
-#[cfg(all(test, feature = "codec"))]
+#[cfg(test)]
+#[cfg(feature = "codec")]
 mod time_text_golden;
 
 #[cfg(feature = "codec")]
@@ -463,7 +465,8 @@ mod python_bindings {
     }
 }
 
-#[cfg(all(test, feature = "codec"))]
+#[cfg(test)]
+#[cfg(feature = "codec")]
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
