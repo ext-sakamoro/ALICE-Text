@@ -41,8 +41,10 @@ jobs:
           py=$(command -v python3 || command -v python)
           "$py" scripts/tests_ran_evidence.py --step "ffi-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features ffi
 
-      # the CLI on its opt-in allocator: the_cli_allocates_from_mimalloc runs only with the feature
+      # the CLI on its opt-in allocator: the_cli_allocates_from_mimalloc runs only with the feature; not on Windows,
+      # where the toolchain is msvc and the feature sets no allocator (the test is cfg(not(target_env = "msvc")))
       - name: Test (CLI, mimalloc)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           py=$(command -v python3 || command -v python)
