@@ -89,5 +89,76 @@ class Pins(unittest.TestCase):
                     gen.DATA, gen.WB_DATA, gen.GB_DATA, gen.SV_DATA = saved
 
 
+class CompatRows(unittest.TestCase):
+    """The generator refuses a StandardizedVariants.txt with a compatibility ideograph line dropped or added."""
+
+    @staticmethod
+    def singletons_in_unicode_data() -> set[int]:
+        # counted here from UnicodeData.txt, not with the generator's parser
+        out = set()
+        for line in (gen.DATA / "UnicodeData.txt").read_text(encoding="utf-8").splitlines():
+            f = line.split(";")
+            cp, decomposition = int(f[0], 16), f[5].split()
+            if (0xF900 <= cp <= 0xFAFF or 0x2F800 <= cp <= 0x2FA1F) and len(decomposition) == 1:
+                out.add(cp)
+        return out
+
+    def with_variants(self, edit) -> str:
+        """run compat_svs() on a copy of variants/ changed by edit(text) -> text; return its exit message"""
+        with tempfile.TemporaryDirectory() as d:
+            copy = Path(d) / "variants"
+            shutil.copytree(gen.SV_DATA, copy)
+            path = copy / "StandardizedVariants.txt"
+            path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+            rewrite_sums(copy)
+            saved = gen.SV_DATA
+            gen.SV_DATA = copy
+            try:
+                with self.assertRaises(SystemExit) as caught:
+                    gen.compat_svs()
+            finally:
+                gen.SV_DATA = saved
+            return str(caught.exception.code)
+
+    @staticmethod
+    def dropping(line: str):
+        def edit(text: str) -> str:
+            lines = text.splitlines(keepends=True)
+            kept = [x for x in lines if not x.startswith(line)]
+            assert len(kept) == len(lines) - 1, line
+            return "".join(kept)
+        return edit
+
+    # one line of each block
+    FA19 = "795E FE00; CJK COMPATIBILITY IDEOGRAPH-FA19;"
+    L2F800 = "4E3D FE00; CJK COMPATIBILITY IDEOGRAPH-2F800;"
+
+    def test_the_count_is_the_singletons_of_the_two_blocks(self):
+        singletons = self.singletons_in_unicode_data()
+        self.assertEqual(len(singletons), gen.SV_COMPAT_ROWS)
+        rows = gen.compat_svs()
+        self.assertEqual({c for c, _, _ in rows}, singletons)
+
+    def test_a_dropped_line_is_refused(self):
+        message = self.with_variants(self.dropping(self.FA19))
+        self.assertIn(f"{gen.SV_COMPAT_ROWS - 1} CJK compatibility ideograph lines read", message)
+
+    def test_an_added_line_is_refused(self):
+        added = "4E00 FE00; CJK COMPATIBILITY IDEOGRAPH-FAFF; # added\n"
+        message = self.with_variants(lambda text: text + added)
+        self.assertIn(f"{gen.SV_COMPAT_ROWS + 1} CJK compatibility ideograph lines read", message)
+
+    def test_a_dropped_line_is_refused_even_with_the_count_moved_to_match(self):
+        for line, compat in ((self.FA19, "FA19"), (self.L2F800, "2F800")):
+            saved = gen.SV_COMPAT_ROWS
+            gen.SV_COMPAT_ROWS = saved - 1
+            try:
+                message = self.with_variants(self.dropping(line))
+            finally:
+                gen.SV_COMPAT_ROWS = saved
+            self.assertIn(f"no line for 1 compatibility ideograph(s) with a canonical singleton, first {compat}",
+                          message)
+
+
 if __name__ == "__main__":
     unittest.main()

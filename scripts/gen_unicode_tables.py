@@ -33,6 +33,11 @@ SV_FILES = ["StandardizedVariants.txt"]
 # the CJK compatibility ideographs' lines of StandardizedVariants.txt: "<base> <selector>; CJK COMPATIBILITY
 # IDEOGRAPH-<compat>;" (Unicode §23.4), the sequence NFC would otherwise fold the compat ideograph into
 SV_COMPAT_PREFIX = "CJK COMPATIBILITY IDEOGRAPH-"
+# the two CJK compatibility ideograph blocks
+SV_COMPAT_BLOCKS = ((0xF900, 0xFAFF), (0x2F800, 0x2FA1F))
+# Unicode 16.0.0: the code points of SV_COMPAT_BLOCKS with a canonical singleton in UnicodeData.txt,
+# each listed once in StandardizedVariants.txt (a new Unicode version changes this together with the data)
+SV_COMPAT_ROWS = 1002
 # the Word_Break values, in the order of the generated `Wb` enum (Other is 0: every code point not listed)
 WB_VALUES = ["Other", "CR", "LF", "Newline", "Extend", "ZWJ", "Regional_Indicator", "Format", "Katakana",
              "Hebrew_Letter", "ALetter", "Single_Quote", "Double_Quote", "MidNumLet", "MidLetter", "MidNum",
@@ -209,14 +214,21 @@ def compat_svs() -> list[tuple[int, int, int]]:
         if compat in rows:
             sys.exit(f"StandardizedVariants.txt: {compat:04X} is listed twice")
         rows[compat] = (seq[0], seq[1])
-    if not rows:
-        sys.exit("StandardizedVariants.txt: no CJK compatibility ideograph lines read")
+    if len(rows) != SV_COMPAT_ROWS:
+        sys.exit(f"StandardizedVariants.txt: {len(rows)} CJK compatibility ideograph lines read, "
+                 f"Unicode 16.0.0 has {SV_COMPAT_ROWS}")
     # the compatibility ideograph named in the description decomposes, in UnicodeData, to exactly the base
     _, canon, _ = unicode_data()
     for compat, (base, _) in rows.items():
         if canon.get(compat) != [base]:
             sys.exit(f"StandardizedVariants.txt: {compat:04X} has base {base:04X}, UnicodeData's canonical "
                      f"decomposition is {canon.get(compat)}")
+    # and every compatibility ideograph with a canonical singleton has a line (a dropped line is refused here)
+    singletons = {cp for cp, m in canon.items() if len(m) == 1 and any(a <= cp <= b for a, b in SV_COMPAT_BLOCKS)}
+    missing = sorted(singletons - rows.keys())
+    if missing:
+        sys.exit(f"StandardizedVariants.txt: no line for {len(missing)} compatibility ideograph(s) "
+                 f"with a canonical singleton, first {missing[0]:04X}")
     return sorted((c, b, v) for c, (b, v) in rows.items())
 
 
