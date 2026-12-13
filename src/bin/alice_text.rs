@@ -8,7 +8,7 @@ use alice_text::{
 };
 use clap::{Parser, Subcommand};
 
-// the CLI's allocator: mimalloc with the `mimalloc` feature (on by default); the library sets none
+// the CLI's allocator: mimalloc with the opt-in `mimalloc` feature, the system allocator without it; the library sets none
 #[cfg(all(feature = "mimalloc", not(target_env = "msvc")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

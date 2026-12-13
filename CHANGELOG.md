@@ -6,7 +6,8 @@ All notable changes to ALICE-Text will be documented in this file.
 
 ### Added
 - feature `codec` (既定で有効): 圧縮器・query engine・対話表・law の型と、それらの依存 (zstd / lzma-rs / alice-zip / regex / serde / alice-serial / alice-ephemeris / memmap2 / rayon / clap 他) をこの feature の下に置く `default-features = false` の build は Unicode 層 (`unicode_norm` / `standardized_variants` / `grapheme_break` / `word_break` / `word_list`) だけになり、依存 0・C の build script 0 で wasm32 にも build できる
-- feature `mimalloc` (既定で有効): CLI (`alice-text`) の global allocator を mimalloc にする (msvc 以外) allocator の行は CLI の source にあり、library は feature に関わらず allocator を置かない 試験 `the_cli_allocates_from_mimalloc` が CLI の確保した block が mimalloc の heap にあることを確かめる
+- feature `mimalloc` (既定で無効、opt-in): CLI (`alice-text`) の global allocator を mimalloc にする (msvc 以外) allocator の行は CLI の source にあり、library は feature に関わらず allocator を置かない 試験 `the_cli_allocates_from_mimalloc` が CLI の確保した block が mimalloc の heap にあることを確かめる (CI の Test job が `--features mimalloc` で走らせる)
+- CI: `scripts/no_mimalloc_by_default.sh` が既定 feature の依存 graph (全 target) に libmimalloc-sys が入ると落ち、`--features mimalloc` の graph に無くても落ちる (graph が 0 package でも落ちる)
 - 試験 `tests/no_global_allocator.rs`: 試験 binary が自分の数える allocator を置き、library の allocation がそこを通ることを確かめる library が global allocator を置くと 2 つ目の `#[global_allocator]` で build できない
 - CI: `unicode-only` job `scripts/unicode_only_graph.sh` (`--no-default-features` の wasm32 の依存 graph が alice-text 自身だけ、0 package は失敗)、wasm32 の build、`--no-default-features` の clippy と test
 - 試験 `scripts/test_python_bindings.py`: `python` 拡張を実行中の python 用に debug で build して import し、両 mode の往復 (ASCII の log、複数行、日本語、絵文字、空)、mode ごとの container の bytes、繰り返しの log の圧縮、未知の mode と壊れた入力の拒否を確かめる 7 本 (試験 0 本は失敗) pyclass に `align_of <= 16` の compile 時 assert
@@ -31,7 +32,8 @@ All notable changes to ALICE-Text will be documented in this file.
 - `README_JP.md` (renamed from `README_ja.md`)
 
 ### Changed
-- Breaking (4.0.0): library が mimalloc を global allocator として常に置くのをやめた link した program の allocator は program が決める (これまでは alice-text を link した全ての program が mimalloc で動いていた) CLI は `mimalloc` feature で従来どおり mimalloc を使う mimalloc が要る他の binary は自分の source に `#[global_allocator]` を置く
+- Breaking (4.0.0): mimalloc は既定の feature でなくなった 既定の feature で取り込む crate は mimalloc の C library を build しない CLI を mimalloc で動かすには `--features mimalloc` を付ける
+- Breaking (4.0.0): library が mimalloc を global allocator として常に置くのをやめた link した program の allocator は program が決める (これまでは alice-text を link した全ての program が mimalloc で動いていた) CLI は opt-in の `mimalloc` feature で mimalloc を使う mimalloc が要る他の binary は自分の source に `#[global_allocator]` を置く
 - Breaking (4.0.0): 圧縮の API を `codec` の下に移した `default-features = false` で取り込んでいる crate は `features = ["codec"]` を足す
 - 圧縮の試験 5 本・例 2 本・CLI (`alice-text`)・bench は `codec` を要求する
 - CI: Test job の `cargo test` 2 step を `scripts/tests_ran_evidence.py` で包み、走った試験を step ごとの JSON (artifact `tests-ran-*`) に残す wrapper は cargo の exit code をそのまま返し、native の test binary は `--list` の件数と ran + ignored + filtered out を突き合わせる (ALICE-Law から写した共有 file 3 つ)

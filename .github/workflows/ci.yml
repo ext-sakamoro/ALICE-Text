@@ -41,6 +41,13 @@ jobs:
           py=$(command -v python3 || command -v python)
           "$py" scripts/tests_ran_evidence.py --step "ffi-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features ffi
 
+      # the CLI on its opt-in allocator: the_cli_allocates_from_mimalloc runs only with the feature
+      - name: Test (CLI, mimalloc)
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" scripts/tests_ran_evidence.py --step "mimalloc-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features mimalloc --bin alice-text
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -83,6 +90,8 @@ jobs:
         run: python3 scripts/alice_dup_check.py . fuzz
       - name: bincode absent from the dependency graph (the payloads use alice-serial's bincode1)
         run: bash scripts/no_bincode_in_graph.sh
+      - name: mimalloc opt-in (absent from the default graph, present with --features mimalloc)
+        run: bash scripts/no_mimalloc_by_default.sh
 
   unicode-only:
     # the crate without its codec (`--no-default-features`): the Unicode layer alone, built for the web

@@ -102,7 +102,7 @@ criterion = "0.5"
 tempfile = "3.10"
 
 [features]
-default = ["codec", "mimalloc"]
+default = ["codec"]
 # the compressors, the query engine, the dialogue tables and the law types; without it the crate is the
 # Unicode text layer only (normalization, compatibility variants, grapheme / word breaks, word lists),
 # which has no dependencies and builds for every target, wasm32 included
@@ -121,8 +121,9 @@ codec = [
     "dep:rayon",
     "dep:clap",
 ]
-# the CLI (src/bin) runs on mimalloc (not on msvc); the library itself never sets a global allocator, so a
-# program that links it keeps its own whatever this feature says
+# opt-in: the CLI (src/bin) runs on mimalloc (not on msvc) with `--features mimalloc`; off by default, so a
+# program that links the library never builds the mimalloc C library; the library itself never sets a global
+# allocator, whatever this feature says
 mimalloc = ["dep:mimalloc"]
 ffi = ["codec"]                  # C/C++/C# FFI bindings
 python = ["codec", "pyo3"]

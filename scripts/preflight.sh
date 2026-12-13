@@ -904,6 +904,12 @@ step "ci.yml / clippy: bincode absent from the dependency graph (the payloads us
 ( export CARGO_TERM_COLOR="always"; bash scripts/no_bincode_in_graph.sh )
 )
 
+step "ci.yml / clippy: mimalloc opt-in (absent from the default graph, present with --features mimalloc)"
+(
+  gh_step ci.yml.clippy
+( export CARGO_TERM_COLOR="always"; bash scripts/no_mimalloc_by_default.sh )
+)
+
 step "ci.yml / unicode-only: Graph without the codec is the crate alone (wasm32)"
 (
   gh_step ci.yml.unicode-only
@@ -1093,6 +1099,16 @@ step "ci.yml / test: Test (unit + doc, ffi)"
   export CARGO_TERM_COLOR="always"
   py=$(command -v python3 || command -v python)
   "$py" scripts/tests_ran_evidence.py --step "ffi-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features ffi
+)
+)
+
+step "ci.yml / test: Test (CLI, mimalloc)"
+(
+  gh_step ci.yml.test
+(
+  export CARGO_TERM_COLOR="always"
+  py=$(command -v python3 || command -v python)
+  "$py" scripts/tests_ran_evidence.py --step "mimalloc-$RUNNER_OS-$RUNNER_ARCH" -- cargo test --features mimalloc --bin alice-text
 )
 )
 
